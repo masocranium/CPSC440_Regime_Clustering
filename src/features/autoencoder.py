@@ -17,53 +17,6 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-try:
-    import torch
-    import torch.nn as nn
-    from torch.utils.data import DataLoader, TensorDataset
-
-    TORCH_AVAILABLE = True
-except ImportError:  # pragma: no cover
-    TORCH_AVAILABLE = False
-
-
-class _EncoderDecoder(nn.Module if TORCH_AVAILABLE else object):
-    """Internal PyTorch encoder-decoder network."""
-
-    def __init__(
-        self,
-        input_dim: int,
-        latent_dim: int,
-        hidden_dims: list[int],
-    ) -> None:
-        if not TORCH_AVAILABLE:
-            raise ImportError("PyTorch is required for Autoencoder. Install it with: pip install torch")
-        super().__init__()
-
-        # Build encoder
-        enc_layers: list[nn.Module] = []
-        in_dim = input_dim
-        for h in hidden_dims:
-            enc_layers += [nn.Linear(in_dim, h), nn.ReLU()]
-            in_dim = h
-        enc_layers.append(nn.Linear(in_dim, latent_dim))
-        self.encoder = nn.Sequential(*enc_layers)
-
-        # Build decoder (mirror)
-        dec_layers: list[nn.Module] = []
-        in_dim = latent_dim
-        for h in reversed(hidden_dims):
-            dec_layers += [nn.Linear(in_dim, h), nn.ReLU()]
-            in_dim = h
-        dec_layers.append(nn.Linear(in_dim, input_dim))
-        self.decoder = nn.Sequential(*dec_layers)
-
-    def forward(self, x):
-        return self.decoder(self.encoder(x))
-
-    def encode(self, x):
-        return self.encoder(x)
-
 
 class Autoencoder:
     """Denoising Autoencoder for FRED-MD dimensionality reduction.
@@ -106,9 +59,6 @@ class Autoencoder:
         self.batch_size = batch_size
         self.lr = lr
         self.random_state = random_state
-        self._model: _EncoderDecoder | None = None
-        self._mean: np.ndarray | None = None
-        self._std: np.ndarray | None = None
 
     def fit(self, X: pd.DataFrame | np.ndarray) -> "Autoencoder":
         """Train the autoencoder on ``X``.
@@ -122,37 +72,7 @@ class Autoencoder:
         -------
         self
         """
-        if not TORCH_AVAILABLE:
-            raise ImportError("PyTorch is required. Install it with: pip install torch")
-
-        torch.manual_seed(self.random_state)
-        np.random.seed(self.random_state)
-
-        X_arr = np.asarray(X, dtype=np.float32)
-        self._mean = X_arr.mean(axis=0)
-        self._std = X_arr.std(axis=0) + 1e-8
-        X_scaled = (X_arr - self._mean) / self._std
-
-        input_dim = X_scaled.shape[1]
-        self._model = _EncoderDecoder(input_dim, self.latent_dim, self.hidden_dims)
-        optimizer = torch.optim.Adam(self._model.parameters(), lr=self.lr)
-        criterion = nn.MSELoss()
-
-        dataset = TensorDataset(torch.from_numpy(X_scaled))
-        loader = DataLoader(dataset, batch_size=self.batch_size, shuffle=True)
-
-        self._model.train()
-        for _ in range(self.epochs):
-            for (batch,) in loader:
-                noisy = batch + self.noise_std * torch.randn_like(batch)
-                optimizer.zero_grad()
-                recon = self._model(noisy)
-                loss = criterion(recon, batch)
-                loss.backward()
-                optimizer.step()
-
-        self._model.eval()
-        return self
+        raise NotImplementedError
 
     def transform(
         self,
@@ -173,21 +93,7 @@ class Autoencoder:
         pd.DataFrame
             Latent codes (T × latent_dim).
         """
-        if self._model is None:
-            raise RuntimeError("Autoencoder has not been fitted. Call fit() first.")
-        if not TORCH_AVAILABLE:
-            raise ImportError("PyTorch is required. Install it with: pip install torch")
-
-        X_arr = np.asarray(X, dtype=np.float32)
-        X_scaled = (X_arr - self._mean) / self._std
-
-        with torch.no_grad():
-            latent = self._model.encode(torch.from_numpy(X_scaled)).numpy()
-
-        columns = [f"AE{i + 1}" for i in range(latent.shape[1])]
-        if index is None and isinstance(X, pd.DataFrame):
-            index = X.index
-        return pd.DataFrame(latent, index=index, columns=columns)
+        raise NotImplementedError
 
     def fit_transform(
         self,
@@ -195,4 +101,4 @@ class Autoencoder:
         index: pd.Index | None = None,
     ) -> pd.DataFrame:
         """Convenience method combining :meth:`fit` and :meth:`transform`."""
-        return self.fit(X).transform(X, index=index)
+        raise NotImplementedError

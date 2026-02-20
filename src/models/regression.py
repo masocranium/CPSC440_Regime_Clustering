@@ -19,7 +19,6 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import Ridge, ElasticNetCV
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.model_selection import TimeSeriesSplit
 
 
 def fit_ridge(
@@ -49,9 +48,7 @@ def fit_ridge(
     sklearn.linear_model.Ridge
         Fitted Ridge model.
     """
-    model = Ridge(alpha=alpha)
-    model.fit(np.asarray(X), np.asarray(y))
-    return model
+    raise NotImplementedError
 
 
 def fit_elastic_net(
@@ -90,16 +87,7 @@ def fit_elastic_net(
         Fitted ElasticNetCV model with ``.alpha_`` and ``.l1_ratio_``
         attributes set to the best hyperparameters found.
     """
-    l1_ratio = l1_ratio or [0.1, 0.5, 0.7, 0.9, 0.95, 0.99, 1.0]
-    tscv = TimeSeriesSplit(n_splits=cv)
-    model = ElasticNetCV(
-        l1_ratio=l1_ratio,
-        cv=tscv,
-        random_state=random_state,
-        max_iter=5000,
-    )
-    model.fit(np.asarray(X), np.asarray(y).ravel())
-    return model
+    raise NotImplementedError
 
 
 def fit_regime_random_forests(
@@ -139,27 +127,7 @@ def fit_regime_random_forests(
         regime.  Regimes with fewer than ``n_estimators`` observations
         fall back to a shallow forest (``max_depth=3``).
     """
-    X_arr = np.asarray(X)
-    y_arr = np.asarray(y)
-    regime_arr = np.asarray(regimes).ravel()
-
-    models: dict[int, RandomForestRegressor] = {}
-    for label in np.unique(regime_arr):
-        mask = regime_arr == label
-        X_r, y_r = X_arr[mask], y_arr[mask]
-
-        # Fall back to a shallower model when data are scarce.
-        effective_depth = max_depth if mask.sum() >= 50 else 3
-        rf = RandomForestRegressor(
-            n_estimators=n_estimators,
-            max_depth=effective_depth,
-            random_state=random_state,
-            n_jobs=-1,
-        )
-        rf.fit(X_r, y_r)
-        models[int(label)] = rf
-
-    return models
+    raise NotImplementedError
 
 
 def predict_returns(
@@ -189,21 +157,4 @@ def predict_returns(
     pd.DataFrame
         Predicted returns (T × n_assets).
     """
-    X_arr = np.asarray(X)
-    regime_arr = np.asarray(regimes).ravel()
-
-    if isinstance(models, dict):
-        preds = np.zeros((X_arr.shape[0], next(iter(models.values())).n_outputs_))
-        for label, model in models.items():
-            mask = regime_arr == label
-            if mask.any():
-                preds[mask] = model.predict(X_arr[mask])
-    else:
-        preds = models.predict(X_arr)
-
-    if preds.ndim == 1:
-        preds = preds.reshape(-1, 1)
-
-    if index is None and isinstance(X, pd.DataFrame):
-        index = X.index
-    return pd.DataFrame(preds, index=index)
+    raise NotImplementedError

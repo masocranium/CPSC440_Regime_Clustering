@@ -11,7 +11,6 @@ Reference:
 """
 
 import pandas as pd
-import numpy as np
 from pathlib import Path
 
 
@@ -23,13 +22,6 @@ FRED_MD_URL = "https://files.stlouisfed.org/files/htdocs/fred-md/monthly/current
 #   4 = log
 #   5 = log first difference
 #   6 = second difference of log
-TRANSFORM_CODES = {
-    1: lambda x: x,
-    2: lambda x: x.diff(),
-    4: lambda x: np.log(x),
-    5: lambda x: np.log(x).diff(),
-    6: lambda x: np.log(x).diff().diff(),
-}
 
 
 def load_fred_md(path: str | Path | None = None) -> tuple[pd.DataFrame, pd.Series]:
@@ -49,16 +41,7 @@ def load_fred_md(path: str | Path | None = None) -> tuple[pd.DataFrame, pd.Serie
     tcodes : pd.Series
         Transformation codes indexed by variable name.
     """
-    if path is not None:
-        raw = pd.read_csv(path, header=0, index_col=0, parse_dates=True)
-    else:
-        raw = pd.read_csv(FRED_MD_URL, header=0, index_col=0, parse_dates=True)
-
-    # The first row of the FRED-MD file contains transformation codes.
-    tcodes = raw.iloc[0].astype(int)
-    data = raw.iloc[1:].copy().astype(float)
-    data.index = pd.to_datetime(data.index)
-    return data, tcodes
+    raise NotImplementedError
 
 
 def preprocess_fred_md(
@@ -95,22 +78,4 @@ def preprocess_fred_md(
     pd.DataFrame
         Transformed and standardized data restricted to *[start_date, end_date]*.
     """
-    transformed: dict[str, pd.Series] = {}
-    for col in data.columns:
-        tcode = int(tcodes.get(col, 1))
-        fn = TRANSFORM_CODES.get(tcode, TRANSFORM_CODES[1])
-        transformed[col] = fn(data[col])
-
-    df = pd.DataFrame(transformed, index=data.index)
-
-    # Drop variables with too many missing values.
-    missing_frac = df.isna().mean()
-    df = df.loc[:, missing_frac <= drop_threshold]
-
-    # Impute remaining NaNs.
-    df = df.ffill().bfill()
-
-    # Standardize.
-    df = (df - df.mean()) / df.std()
-
-    return df.loc[start_date:end_date]
+    raise NotImplementedError

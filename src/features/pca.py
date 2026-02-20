@@ -36,12 +36,7 @@ def fit_pca(
     scaler : sklearn.preprocessing.StandardScaler
         Fitted scaler (kept for out-of-sample projection).
     """
-    scaler = StandardScaler()
-    X_scaled = scaler.fit_transform(np.asarray(X))
-
-    pca = PCA(n_components=n_components, random_state=random_state)
-    pca.fit(X_scaled)
-    return pca, scaler
+    raise NotImplementedError
 
 
 def transform_pca(
@@ -68,9 +63,4 @@ def transform_pca(
     pd.DataFrame
         Principal component scores (T × n_components).
     """
-    X_scaled = scaler.transform(np.asarray(X))
-    scores = pca.transform(X_scaled)
-    columns = [f"PC{i + 1}" for i in range(scores.shape[1])]
-    if index is None and isinstance(X, pd.DataFrame):
-        index = X.index
-    return pd.DataFrame(scores, index=index, columns=columns)
+    raise NotImplementedError

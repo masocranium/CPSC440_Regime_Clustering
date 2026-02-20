@@ -7,8 +7,8 @@ benchmark.
 
 Metrics implemented
 -------------------
-* Annualised Sharpe Ratio
-* Annualised Sortino Ratio
+* Annualized Sharpe Ratio
+* Annualized Sortino Ratio
 * Maximum Drawdown
 * Calmar Ratio (annualized return / max drawdown)
 * Summary helper that returns all metrics as a tidy dict
@@ -37,15 +37,10 @@ def sharpe_ratio(
     Returns
     -------
     float
-        Annualised Sharpe Ratio.  Returns ``np.nan`` when the standard
+        Annualized Sharpe Ratio.  Returns ``np.nan`` when the standard
         deviation of excess returns is zero.
     """
-    r = np.asarray(returns, dtype=float)
-    excess = r - risk_free_rate
-    std = excess.std(ddof=1)
-    if std == 0:
-        return np.nan
-    return float(excess.mean() / std * np.sqrt(periods_per_year))
+    raise NotImplementedError
 
 
 def sortino_ratio(
@@ -56,7 +51,7 @@ def sortino_ratio(
     """Compute the annualized Sortino Ratio.
 
     The Sortino Ratio uses only the *downside* standard deviation in the
-    denominator, penalising negative returns without penalising upside
+    denominator, penalizing negative returns without penalizing upside
     volatility.
 
     Parameters
@@ -71,18 +66,10 @@ def sortino_ratio(
     Returns
     -------
     float
-        Annualised Sortino Ratio.  Returns ``np.nan`` when there are no
+        Annualized Sortino Ratio.  Returns ``np.nan`` when there are no
         negative excess returns.
     """
-    r = np.asarray(returns, dtype=float)
-    excess = r - risk_free_rate
-    downside = excess[excess < 0]
-    if len(downside) == 0:
-        return np.nan
-    downside_std = np.sqrt(np.mean(downside ** 2))
-    if downside_std == 0:
-        return np.nan
-    return float(excess.mean() / downside_std * np.sqrt(periods_per_year))
+    raise NotImplementedError
 
 
 def max_drawdown(returns: pd.Series | np.ndarray) -> float:
@@ -102,11 +89,7 @@ def max_drawdown(returns: pd.Series | np.ndarray) -> float:
         Maximum drawdown in [0, 1].  Returns 0.0 for a constantly rising
         equity curve.
     """
-    r = np.asarray(returns, dtype=float)
-    cumulative = np.cumprod(1.0 + r)
-    running_max = np.maximum.accumulate(cumulative)
-    drawdowns = (running_max - cumulative) / running_max
-    return float(drawdowns.max())
+    raise NotImplementedError
 
 
 def calmar_ratio(
@@ -127,12 +110,7 @@ def calmar_ratio(
     float
         Calmar Ratio.  Returns ``np.nan`` when max drawdown is zero.
     """
-    r = np.asarray(returns, dtype=float)
-    ann_return = float((1 + r.mean()) ** periods_per_year - 1)
-    mdd = max_drawdown(r)
-    if mdd == 0:
-        return np.nan
-    return ann_return / mdd
+    raise NotImplementedError
 
 
 def summarize_performance(
@@ -160,16 +138,4 @@ def summarize_performance(
         Keys: ``"label"``, ``"annualized_return"``, ``"annualized_vol"``,
         ``"sharpe"``, ``"sortino"``, ``"max_drawdown"``, ``"calmar"``.
     """
-    r = np.asarray(returns, dtype=float)
-    ann_return = float((1 + r.mean()) ** periods_per_year - 1)
-    ann_vol = float(r.std(ddof=1) * np.sqrt(periods_per_year))
-
-    return {
-        "label": label,
-        "annualized_return": ann_return,
-        "annualized_vol": ann_vol,
-        "sharpe": sharpe_ratio(r, risk_free_rate, periods_per_year),
-        "sortino": sortino_ratio(r, risk_free_rate, periods_per_year),
-        "max_drawdown": max_drawdown(r),
-        "calmar": calmar_ratio(r, periods_per_year),
-    }
+    raise NotImplementedError

@@ -49,17 +49,7 @@ def fit_sparse_pca(
     scaler : sklearn.preprocessing.StandardScaler
         Fitted scaler (kept for out-of-sample projection).
     """
-    scaler = StandardScaler()
-    X_scaled = scaler.fit_transform(np.asarray(X))
-
-    sparse_pca = SparsePCA(
-        n_components=n_components,
-        alpha=alpha,
-        random_state=random_state,
-        n_jobs=n_jobs,
-    )
-    sparse_pca.fit(X_scaled)
-    return sparse_pca, scaler
+    raise NotImplementedError
 
 
 def transform_sparse_pca(
@@ -86,12 +76,7 @@ def transform_sparse_pca(
     pd.DataFrame
         Sparse component scores (T × n_components).
     """
-    X_scaled = scaler.transform(np.asarray(X))
-    scores = sparse_pca.transform(X_scaled)
-    columns = [f"SPC{i + 1}" for i in range(scores.shape[1])]
-    if index is None and isinstance(X, pd.DataFrame):
-        index = X.index
-    return pd.DataFrame(scores, index=index, columns=columns)
+    raise NotImplementedError
 
 
 def component_loadings(
@@ -114,9 +99,4 @@ def component_loadings(
         column labels.  Zero entries indicate variables unused by that
         component.
     """
-    components = pd.DataFrame(
-        sparse_pca.components_,
-        index=[f"SPC{i + 1}" for i in range(sparse_pca.n_components)],
-        columns=feature_names,
-    )
-    return components
+    raise NotImplementedError

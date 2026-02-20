@@ -45,9 +45,7 @@ def fit_kmeans(
         Fitted KMeans object.  Use ``.labels_`` for training-set regime
         assignments and ``.predict(X)`` for out-of-sample assignment.
     """
-    km = KMeans(n_clusters=n_clusters, random_state=random_state, n_init=n_init)
-    km.fit(np.asarray(X))
-    return km
+    raise NotImplementedError
 
 
 def fit_gmm(
@@ -79,14 +77,7 @@ def fit_gmm(
         Fitted GMM.  Use ``.predict(X)`` for hard assignments and
         ``.predict_proba(X)`` for soft (probabilistic) assignments.
     """
-    gmm = GaussianMixture(
-        n_components=n_components,
-        covariance_type=covariance_type,
-        random_state=random_state,
-        n_init=n_init,
-    )
-    gmm.fit(np.asarray(X))
-    return gmm
+    raise NotImplementedError
 
 
 def select_gmm_components(
@@ -120,30 +111,7 @@ def select_gmm_components(
         DataFrame with columns ``["n_components", "aic", "bic"]`` for
         every candidate model — useful for plotting the elbow curve.
     """
-    X_arr = np.asarray(X)
-    records = []
-    best_score = np.inf
-    best_gmm: GaussianMixture | None = None
-
-    for k in range(min_components, max_components + 1):
-        gmm = GaussianMixture(
-            n_components=k,
-            covariance_type=covariance_type,
-            random_state=random_state,
-            n_init=5,
-        )
-        gmm.fit(X_arr)
-        aic = gmm.aic(X_arr)
-        bic = gmm.bic(X_arr)
-        records.append({"n_components": k, "aic": aic, "bic": bic})
-
-        score = aic if criterion == "aic" else bic
-        if score < best_score:
-            best_score = score
-            best_gmm = gmm
-
-    scores = pd.DataFrame(records)
-    return best_gmm, scores
+    raise NotImplementedError
 
 
 def assign_regimes(
@@ -168,7 +136,4 @@ def assign_regimes(
     pd.Series
         Integer regime labels (0-indexed).
     """
-    labels = model.predict(np.asarray(X))
-    if index is None and isinstance(X, pd.DataFrame):
-        index = X.index
-    return pd.Series(labels, index=index, name="regime", dtype=int)
+    raise NotImplementedError

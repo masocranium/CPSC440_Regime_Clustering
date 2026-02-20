@@ -21,7 +21,6 @@ XLY  - Consumer Discretionary
 """
 
 import pandas as pd
-import numpy as np
 from pathlib import Path
 
 
@@ -58,20 +57,4 @@ def load_etf_returns(
     pd.DataFrame
         Monthly log-returns, rows = months, columns = tickers.
     """
-    tickers = tickers or SECTOR_ETF_TICKERS
-
-    if path is not None:
-        prices = pd.read_csv(path, index_col=0, parse_dates=True)[tickers]
-    else:
-        # Placeholder: return a zero-return DataFrame.
-        idx = pd.date_range(start=start_date, end=end_date, freq=freq)
-        prices = pd.DataFrame(
-            np.ones((len(idx), len(tickers))), index=idx, columns=tickers
-        )
-        return pd.DataFrame(
-            np.zeros((len(idx), len(tickers))), index=idx, columns=tickers
-        )
-
-    monthly_prices = prices.resample(freq).last()
-    log_returns = np.log(monthly_prices / monthly_prices.shift(1)).dropna()
-    return log_returns.loc[start_date:end_date]
+    raise NotImplementedError
