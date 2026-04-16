@@ -1,0 +1,27 @@
+# Model 7: Mixture VAE (Variational Deep Embedding, Jiang et al. 2017)
+model_name: MixtureVAE
+
+preprocessing:
+  pca_variance: 0.95           # encoder input is PCA-reduced feature space
+  winsor_sigma: 5.0
+
+architecture:
+  latent_dim: 5                # z ∈ R^5
+  n_clusters: 3                # mixture components (K regimes)
+  hidden_dims: [128, 64]       # encoder/decoder MLP widths
+
+training:
+  n_epochs: 200
+  batch_size: 64
+  learning_rate: 0.001
+  optimizer: adam
+  grad_clip_norm: 5.0
+  random_state: 42
+
+loss:
+  beta_max: 1.0                # final KL weight
+  beta_warmup_epochs: 50       # anneal β: 0 → beta_max over first 50 epochs
+  temporal_lambda: 0.1         # λ · ||z_t - z_{t-1}||^2 smoothness reg
+
+fallback:
+  on_posterior_collapse: vae_gmm   # if training collapses, fit GMM on z instead

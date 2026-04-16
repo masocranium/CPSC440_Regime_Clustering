@@ -4,15 +4,17 @@ import pandas as pd
 from sklearn.mixture import GaussianMixture
 
 
-def fit_pca_gmm(Z, k_range=range(2, 7), random_state=42):
+def fit_pca_gmm(Z, k_range=range(2, 7), random_state=42,
+                covariance_type='full', n_init=5, max_iter=500):
     """
     Fit GMM on PCA-reduced data. Select k by BIC.
     Returns best model, all results.
     """
     results = {}
     for k in k_range:
-        gmm = GaussianMixture(n_components=k, covariance_type='full',
-                              n_init=5, max_iter=500, random_state=random_state)
+        gmm = GaussianMixture(n_components=k, covariance_type=covariance_type,
+                              n_init=n_init, max_iter=max_iter,
+                              random_state=random_state)
         gmm.fit(Z.values)
         labels = gmm.predict(Z.values)
         probs = gmm.predict_proba(Z.values)

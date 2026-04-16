@@ -4,7 +4,8 @@ import pandas as pd
 from hmmlearn.hmm import GaussianHMM
 
 
-def fit_gaussian_hmm(Z, n_states_range=range(2, 6), random_state=42, n_iter=200):
+def fit_gaussian_hmm(Z, n_states_range=range(2, 6), random_state=42, n_iter=200,
+                     covariance_type='full', n_restarts=5, tolerance=1e-4):
     """
     Fit Gaussian HMM on PCA-reduced data. Select states by BIC.
     Returns best model and all results.
@@ -15,14 +16,14 @@ def fit_gaussian_hmm(Z, n_states_range=range(2, 6), random_state=42, n_iter=200)
         best_model = None
 
         # Multiple random restarts
-        for seed in range(5):
+        for seed in range(n_restarts):
             try:
                 hmm = GaussianHMM(
                     n_components=n,
-                    covariance_type='full',
+                    covariance_type=covariance_type,
                     n_iter=n_iter,
                     random_state=random_state + seed,
-                    tol=1e-4,
+                    tol=tolerance,
                 )
                 hmm.fit(Z.values)
                 ll = hmm.score(Z.values)
