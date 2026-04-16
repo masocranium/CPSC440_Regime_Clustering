@@ -1,357 +1,261 @@
 import os
-import sys
-import pandas as pd
 import json
 import hashlib
+import sqlite3
 import numpy as np
-from sqlalchemy import text, create_engine
-from sqlalchemy.dialects.mssql import NVARCHAR
+import pandas as pd
 
-# ---------------------------------------------------------
-# Configuration
-# ---------------------------------------------------------
-SERVER = 'MPOLLEYLEGIONPC'
-DRIVER = 'ODBC+Driver+17+for+SQL+Server'
-
-def get_connection_string(database='MarketData'):
-    return f'mssql+pyodbc://@{SERVER}/{database}?driver={DRIVER}&trusted_connection=yes'
-
-DB_CONNECTION_STR = get_connection_string()
-
-_engines = {}
-# ---------------------------------------------------------
-# Database Helpers
-# ---------------------------------------------------------
-
-def get_db_engine(fast_executemany=False, database='MarketData'):
-    return create_engine(get_connection_string(database), fast_executemany=fast_executemany)
+DB_PATH = os.path.join(os.path.dirname(__file__), '..', '..', 'runs.db')
 
 
-def get_engine(database='ML'):
-    global _engines
-    if database in _engines:
-        return _engines[database]
-    
-    if get_db_engine:
-        engine = get_db_engine(database=database)
-        _engines[database] = engine
-        return engine
-    return None
+def _default_converter(o):
+    if isinstance(o, (np.integer, np.int64, np.int32)):
+        return int(o)
+    if isinstance(o, (np.floating, np.float64, np.float32)):
+        return float(o)
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    raise TypeError(f'Object of type {o.__class__.__name__} is not JSON serializable')
 
-def upsert_data(data, table_name, pk_cols, dtype=None, chunksize=1000, database='ML'):
-    """
-    Perform an upsert (update or insert) operation.
-    data: pandas DataFrame or list of dictionaries
-    """
-    engine = get_engine(database=database)
-    if not engine:
-        return
 
-    if isinstance(data, list):
-        df = pd.DataFrame(data)
-    else:
-        df = data
+def get_connection(db_path=None):
+    return sqlite3.connect(db_path or DB_PATH)
 
-    if df.empty:
-        return
 
-    # Sanitize table name for temp table (remove schema dots and brackets)
-    safe_table_name = table_name.replace('[', '').replace(']', '').replace('.', '_').lower()
-    temp_table_name = f"#temp_{safe_table_name}"
-    
-    if dtype is None:
-        dtype = {}
-    
-    # Ensure text columns are handled correctly for Master table (example logic preserved)
-    if 'ETF_Master' in table_name:
-        dtype['Description'] = NVARCHAR(None)
-        dtype['FundName'] = NVARCHAR(255)
-        dtype['Issuer'] = NVARCHAR(255)
-        dtype['Website'] = NVARCHAR(255)
+def init_db(db_path=None):
+    schema_path = os.path.join(os.path.dirname(__file__), 'CREATE', 'models', 'models.sql')
+    with open(schema_path) as f:
+        schema_sql = f.read()
+    conn = get_connection(db_path)
+    conn.executescript(schema_sql)
+    conn.commit()
+    conn.close()
 
-    try:
-        with engine.begin() as conn:
-            df.to_sql(temp_table_name, conn, if_exists='replace', index=False, dtype=dtype, chunksize=chunksize)
-            
-            on_clause = " AND ".join([f"target.{col} = source.{col}" for col in pk_cols])
-            
-            cols = list(df.columns)
-            cols_str = ", ".join(cols)
-            source_cols_str = ", ".join([f"source.{col}" for col in cols])
-            
-            update_cols = [col for col in cols if col not in pk_cols]
-            if update_cols:
-                update_set = ", ".join([f"target.{col} = source.{col}" for col in update_cols])
-                update_stmt = f"UPDATE SET {update_set}"
-            else:
-                update_stmt = f"UPDATE SET target.{pk_cols[0]} = target.{pk_cols[0]}"
 
-            upsert_sql = f"""
-            MERGE INTO {table_name} AS target
-            USING {temp_table_name} AS source
-            ON ({on_clause})
-            WHEN MATCHED THEN
-                {update_stmt}
-            WHEN NOT MATCHED THEN
-                INSERT ({cols_str})
-                VALUES ({source_cols_str});
-            """
-            
-            conn.execute(text(upsert_sql))
-            conn.execute(text(f"DROP TABLE {temp_table_name}"))
-            
-        # print(f"Successfully upserted {len(df)} records into {table_name}.")
-    except Exception as e:
-        print(f"Error during upsert: {e}")
+# ---- Feature Sets ----
 
-def get_or_create_feature_set(features_list, transformations_dict=None, database='ML'):
-    """
-    Get or create a FeatureSetID based on the list of features and their transformations.
-    """
-    engine = get_engine(database=database)
-    if not engine:
-        return None
-
+def get_or_create_feature_set(features_list, transformations_dict=None, db_path=None):
     if transformations_dict is None:
         transformations_dict = {}
 
-    # Create a canonical string representation for hashing
-    # Format: FeatureName:Transformation|FeatureName:Transformation... sorted by FeatureName
     feature_defs = []
     for feat in sorted(features_list):
         trans = transformations_dict.get(feat, 'None')
         feature_defs.append(f"{feat}:{trans}")
-    
+
     canonical_str = "|".join(feature_defs)
     feature_set_hash = hashlib.sha256(canonical_str.encode('utf-8')).hexdigest()
 
-    with engine.connect() as conn:
-        # Check if exists
-        result = conn.execute(text("SELECT FeatureSetID FROM [ML].[RegimeModeling].FeatureSets WHERE FeatureSetHash = :h"), {"h": feature_set_hash}).fetchone()
-        if result:
-            return result[0]
-        
-        # Insert if not exists
-        try:
-            # Insert FeatureSet
-            result = conn.execute(text("INSERT INTO RegimeModeling.FeatureSets (FeatureSetHash) OUTPUT INSERTED.FeatureSetID VALUES (:h)"), {"h": feature_set_hash}).fetchone()
-            feature_set_id = result[0]
-            conn.commit()
+    conn = get_connection(db_path)
+    cur = conn.cursor()
 
-            # Insert FeatureDefinitions
-            def_records = []
-            for feat in features_list:
-                def_records.append({
-                    "FeatureSetID": feature_set_id,
-                    "FeatureName": feat,
-                    "Transformation": transformations_dict.get(feat, 'None')
-                })
-            
-            # Use upsert_data or direct insert for definitions
-            # Since we just created the set, we can just insert
-            df_defs = pd.DataFrame(def_records)
-            df_defs.to_sql('FeatureDefinitions', conn, schema='RegimeModeling', if_exists='append', index=False)
-            conn.commit()
-            
-            return feature_set_id
-        except Exception as e:
-            print(f"Error creating FeatureSet: {e}")
-            conn.rollback()
-            # Retry get in case of race condition
-            result = conn.execute(text("SELECT FeatureSetID FROM RegimeModeling.FeatureSets WHERE FeatureSetHash = :h"), {"h": feature_set_hash}).fetchone()
-            if result:
-                return result[0]
-            return None
+    cur.execute("SELECT feature_set_id FROM feature_sets WHERE feature_set_hash = ?",
+                (feature_set_hash,))
+    row = cur.fetchone()
+    if row:
+        conn.close()
+        return row[0]
 
-def get_or_create_model_config(model_name, hyperparameters, database='ML'):
-    """
-    Get or create a ModelConfigID based on model name and hyperparameters dictionary.
-    """
-    engine = get_engine(database=database)
-    if not engine:
-        return None
+    cur.execute("INSERT INTO feature_sets (feature_set_hash) VALUES (?)",
+                (feature_set_hash,))
+    feature_set_id = cur.lastrowid
 
-    # Helper for numpy types
-    def default_converter(o):
-        if isinstance(o, (np.integer, np.int64, np.int32)):
-            return int(o)
-        if isinstance(o, (np.floating, np.float64, np.float32)):
-            return float(o)
-        if isinstance(o, np.ndarray):
-            return o.tolist()
-        raise TypeError(f'Object of type {o.__class__.__name__} is not JSON serializable')
+    for feat in features_list:
+        trans = transformations_dict.get(feat, 'None')
+        cur.execute(
+            "INSERT INTO feature_definitions (feature_set_id, feature_name, transformation) VALUES (?, ?, ?)",
+            (feature_set_id, feat, trans))
 
-    # Canonical JSON for hashing (sorted keys)
-    hyperparameters_json = json.dumps(hyperparameters, sort_keys=True, default=default_converter)
+    conn.commit()
+    conn.close()
+    return feature_set_id
+
+
+# ---- Model Configs ----
+
+def get_or_create_model_config(model_name, hyperparameters, db_path=None):
+    hyperparameters_json = json.dumps(hyperparameters, sort_keys=True, default=_default_converter)
     hyperparameters_hash = hashlib.sha256(hyperparameters_json.encode('utf-8')).hexdigest()
 
-    with engine.connect() as conn:
-        # Check if exists
-        result = conn.execute(text("SELECT ModelConfigID FROM RegimeModeling.ModelConfigs WHERE ModelName = :n AND HyperparametersHash = :h"), {"n": model_name, "h": hyperparameters_hash}).fetchone()
-        if result:
-            return result[0]
-        
-        # Insert
-        try:
-            result = conn.execute(text("""
-                INSERT INTO RegimeModeling.ModelConfigs (ModelName, HyperparametersHash, Hyperparameters) 
-                OUTPUT INSERTED.ModelConfigID 
-                VALUES (:n, :h, :p)
-            """), {"n": model_name, "h": hyperparameters_hash, "p": hyperparameters_json}).fetchone()
-            conn.commit()
-            return result[0]
-        except Exception as e:
-            print(f"Error creating ModelConfig: {e}")
-            conn.rollback()
-            # Retry
-            result = conn.execute(text("SELECT ModelConfigID FROM RegimeModeling.ModelConfigs WHERE ModelName = :n AND HyperparametersHash = :h"), {"n": model_name, "h": hyperparameters_hash}).fetchone()
-            if result:
-                return result[0]
-            return None
+    conn = get_connection(db_path)
+    cur = conn.cursor()
 
-def create_run(model_config_id, feature_set_id, data_start_date=None, data_end_date=None, database='ML'):
-    """
-    Create a new Run record and return the RunID.
-    """
-    if data_start_date is None or data_end_date is None:
-        print("Data start and end dates must be provided.")
-        return None
+    cur.execute(
+        "SELECT model_config_id FROM model_configs WHERE model_name = ? AND hyperparameters_hash = ?",
+        (model_name, hyperparameters_hash))
+    row = cur.fetchone()
+    if row:
+        conn.close()
+        return row[0]
 
-    engine = get_engine(database=database)
-    if not engine:
-        return None
+    cur.execute(
+        "INSERT INTO model_configs (model_name, hyperparameters_hash, hyperparameters) VALUES (?, ?, ?)",
+        (model_name, hyperparameters_hash, hyperparameters_json))
+    model_config_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return model_config_id
 
-    try:
-        with engine.connect() as conn:
-            result = conn.execute(text("""
-                INSERT INTO RegimeModeling.Runs (ModelConfigID, FeatureSetID, DataStartDate, DataEndDate)
-                OUTPUT INSERTED.RunID
-                VALUES (:m, :f, :ds, :de)
-            """), {"m": model_config_id, "f": feature_set_id, "ds": data_start_date, "de": data_end_date}).fetchone()
-            conn.commit()
-            return result[0]
-    except Exception as e:
-        print(f"Error creating Run: {e}")
-        return None
 
-def create_two_stage_run(stage1_run_id, stage2_run_id, data_start_date=None, data_end_date=None, database='ML'):
-    """
-    Link two runs in the TwoStageRuns table.
-    """
-    engine = get_engine(database=database)
-    if not engine:
-        return None
+# ---- Runs ----
 
-    try:
-        with engine.connect() as conn:
-            result = conn.execute(text("""
-                INSERT INTO RegimeModeling.TwoStageRuns (Stage1RunID, Stage2RunID, DataStartDate, DataEndDate)
-                OUTPUT INSERTED.TwoStageRunID
-                VALUES (:s1, :s2, :ds, :de)
-            """), {"s1": stage1_run_id, "s2": stage2_run_id, "ds": data_start_date, "de": data_end_date}).fetchone()
-            conn.commit()
-            return result[0]
-    except Exception as e:
-        print(f"Error creating TwoStageRun: {e}")
-        return None
+def create_run(model_config_id, feature_set_id, data_start_date=None, data_end_date=None, db_path=None):
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO runs (model_config_id, feature_set_id, data_start_date, data_end_date) VALUES (?, ?, ?, ?)",
+        (model_config_id, feature_set_id, str(data_start_date), str(data_end_date)))
+    run_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return run_id
 
-def get_run_id(model_config_id, feature_set_id, data_start_date, data_end_date, database='ML'):
-    """
-    Retrieve an existing RunID if it exists.
-    """
-    engine = get_engine(database=database)
-    if not engine:
-        return None
-        
-    with engine.connect() as conn:
-        query = """
-            SELECT RunID 
-            FROM RegimeModeling.Runs 
-            WHERE ModelConfigID = :m 
-              AND FeatureSetID = :f 
-              AND DataStartDate = :ds 
-              AND DataEndDate = :de
-        """
-        result = conn.execute(text(query), {"m": model_config_id, "f": feature_set_id, "ds": data_start_date, "de": data_end_date}).fetchone()
-        if result:
-            return result[0]
+
+def get_run_id(model_config_id, feature_set_id, data_start_date, data_end_date, db_path=None):
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT run_id FROM runs WHERE model_config_id = ? AND feature_set_id = ? AND data_start_date = ? AND data_end_date = ?",
+        (model_config_id, feature_set_id, str(data_start_date), str(data_end_date)))
+    row = cur.fetchone()
+    conn.close()
+    return row[0] if row else None
+
+
+def create_two_stage_run(stage1_run_id, stage2_run_id, data_start_date=None, data_end_date=None, db_path=None):
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO two_stage_runs (stage1_run_id, stage2_run_id, data_start_date, data_end_date) VALUES (?, ?, ?, ?)",
+        (stage1_run_id, stage2_run_id, str(data_start_date), str(data_end_date)))
+    two_stage_run_id = cur.lastrowid
+    conn.commit()
+    conn.close()
+    return two_stage_run_id
+
+
+# ---- Results: KMeans ----
+
+def save_kmeans_result(run_id, inertia, silhouette_score, centroids, converged=True, n_iter=None, db_path=None):
+    centroids_json = json.dumps(centroids, default=_default_converter) if centroids is not None else None
+    conn = get_connection(db_path)
+    conn.execute(
+        "INSERT OR REPLACE INTO results_kmeans (run_id, inertia, silhouette_score, centroids, converged, n_iter) VALUES (?, ?, ?, ?, ?, ?)",
+        (run_id, float(inertia) if inertia else None, float(silhouette_score), centroids_json,
+         1 if converged else 0, n_iter))
+    conn.commit()
+    conn.close()
+
+
+# ---- Results: GMM ----
+
+def save_gmm_result(run_id, log_likelihood, bic, aic, covariance_type, n_components, converged=True, db_path=None):
+    conn = get_connection(db_path)
+    conn.execute(
+        "INSERT OR REPLACE INTO results_gmm (run_id, log_likelihood, bic, aic, covariance_type, n_components, converged) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (run_id, float(log_likelihood), float(bic), float(aic), covariance_type, int(n_components),
+         1 if converged else 0))
+    conn.commit()
+    conn.close()
+
+
+# ---- Results: LDA ----
+
+def save_lda_result(run_id, mode, n_discriminants, silhouette_score, best_k,
+                    cv_best_k_train=None, cv_train_silhouette=None, db_path=None):
+    conn = get_connection(db_path)
+    conn.execute(
+        "INSERT OR REPLACE INTO results_lda (run_id, mode, n_discriminants, silhouette_score, best_k, cv_best_k_train, cv_train_silhouette) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (run_id, mode, int(n_discriminants), float(silhouette_score), int(best_k),
+         int(cv_best_k_train) if cv_best_k_train is not None else None,
+         float(cv_train_silhouette) if cv_train_silhouette is not None else None))
+    conn.commit()
+    conn.close()
+
+
+# ---- Results: Gaussian HMM ----
+
+def save_gaussian_hmm_result(run_id, model, bic, aic, log_likelihood, db_path=None):
+    start_prob_json = json.dumps(model.startprob_, default=_default_converter)
+    trans_mat_json = json.dumps(model.transmat_, default=_default_converter)
+    means_json = json.dumps(model.means_, default=_default_converter)
+    covars_json = json.dumps(model.covars_, default=_default_converter)
+    converged = model.monitor_.converged if hasattr(model, 'monitor_') else True
+    n_iter = model.monitor_.iter if hasattr(model, 'monitor_') else model.n_iter
+
+    conn = get_connection(db_path)
+    conn.execute(
+        "INSERT OR REPLACE INTO results_gaussian_hmm (run_id, log_likelihood, aic, bic, converged, n_iter, start_prob, trans_mat, means, covars) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (run_id, float(log_likelihood), float(aic), float(bic), 1 if converged else 0, int(n_iter),
+         start_prob_json, trans_mat_json, means_json, covars_json))
+    conn.commit()
+    conn.close()
+
+
+def get_gaussian_hmm_result(run_id, db_path=None):
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT log_likelihood, aic, bic, converged, n_iter, start_prob, trans_mat, means, covars FROM results_gaussian_hmm WHERE run_id = ?",
+        (run_id,))
+    row = cur.fetchone()
+    conn.close()
+    if row:
+        return {
+            'log_likelihood': row[0], 'aic': row[1], 'bic': row[2],
+            'converged': bool(row[3]), 'n_iter': row[4],
+            'start_prob': json.loads(row[5]) if row[5] else None,
+            'trans_mat': json.loads(row[6]) if row[6] else None,
+            'means': json.loads(row[7]) if row[7] else None,
+            'covars': json.loads(row[8]) if row[8] else None,
+        }
     return None
 
-def get_gaussian_hmm_result(run_id, database='ML'):
-    """
-    Retrieve GaussianHMM results for a given RunID.
-    Returns a dictionary with model parameters and metrics.
-    """
-    engine = get_engine(database=database)
-    if not engine:
-        return None
-        
-    with engine.connect() as conn:
-        query = """
-            SELECT LogLikelihood, AIC, BIC, Converged, N_Iter, StartProb, TransMat, Means, Covars
-            FROM RegimeModeling.Results_GaussianHMM
-            WHERE RunID = :r
-        """
-        row = conn.execute(text(query), {"r": run_id}).fetchone()
-        if row:
-            return {
-                'LogLikelihood': row[0],
-                'AIC': row[1],
-                'BIC': row[2],
-                'Converged': row[3],
-                'N_Iter': row[4],
-                'StartProb': json.loads(row[5]) if row[5] else None,
-                'TransMat': json.loads(row[6]) if row[6] else None,
-                'Means': json.loads(row[7]) if row[7] else None,
-                'Covars': json.loads(row[8]) if row[8] else None
-            }
-    return None
 
-def save_gaussian_hmm_result(run_id, model, bic, aic, log_likelihood, database='ML'):
-    """
-    Save GaussianHMM results to the database.
-    """
-    engine = get_engine(database=database)
-    if not engine:
-        return
+# ---- Results: Mixture VAE ----
 
-    # Helper for numpy serialization
-    def default_converter(o):
-        if isinstance(o, (np.integer, np.int64, np.int32)):
-            return int(o)
-        if isinstance(o, (np.floating, np.float64, np.float32)):
-            return float(o)
-        if isinstance(o, np.ndarray):
-            return o.tolist()
-        raise TypeError(f'Object of type {o.__class__.__name__} is not JSON serializable')
-
-    start_prob_json = json.dumps(model.startprob_, default=default_converter)
-    trans_mat_json = json.dumps(model.transmat_, default=default_converter)
-    means_json = json.dumps(model.means_, default=default_converter)
-    covars_json = json.dumps(model.covars_, default=default_converter)
-    
-    with engine.connect() as conn:
-        # Check if exists to avoid duplicates (though RunID is PK, so insert would fail)
-        # We use upsert logic or just insert. Since RunID is 1:1, we can try insert.
-        try:
-            conn.execute(text("""
-                INSERT INTO RegimeModeling.Results_GaussianHMM 
-                (RunID, LogLikelihood, AIC, BIC, Converged, N_Iter, StartProb, TransMat, Means, Covars)
-                VALUES (:r, :ll, :aic, :bic, :c, :n, :sp, :tm, :m, :cv)
-            """), {
-                "r": run_id,
-                "ll": log_likelihood,
-                "aic": aic,
-                "bic": bic,
-                "c": model.monitor_.converged if hasattr(model, 'monitor_') else True,
-                "n": model.monitor_.iter if hasattr(model, 'monitor_') else model.n_iter,
-                "sp": start_prob_json,
-                "tm": trans_mat_json,
-                "m": means_json,
-                "cv": covars_json
-            })
-            conn.commit()
-        except Exception as e:
-            print(f"Error saving GaussianHMM result: {e}")
+def save_mixture_vae_result(run_id, final_elbo, reconstruction_loss, kl_divergence,
+                            temporal_loss=None, latent_dim=None, n_clusters=None,
+                            n_epochs=None, db_path=None):
+    conn = get_connection(db_path)
+    conn.execute(
+        "INSERT OR REPLACE INTO results_mixture_vae (run_id, final_elbo, reconstruction_loss, kl_divergence, temporal_loss, latent_dim, n_clusters, n_epochs) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (run_id, float(final_elbo), float(reconstruction_loss), float(kl_divergence),
+         float(temporal_loss) if temporal_loss is not None else None,
+         int(latent_dim) if latent_dim else None,
+         int(n_clusters) if n_clusters else None,
+         int(n_epochs) if n_epochs else None))
+    conn.commit()
+    conn.close()
 
 
+# ---- Regime Sequences (universal) ----
+
+def save_regime_sequences(run_id, dates, labels, probabilities=None, db_path=None):
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+
+    cur.execute("DELETE FROM regime_sequences WHERE run_id = ?", (run_id,))
+
+    rows = []
+    for i, (date, label) in enumerate(zip(dates, labels)):
+        prob_json = None
+        if probabilities is not None:
+            prob_json = json.dumps(probabilities[i].tolist() if hasattr(probabilities[i], 'tolist')
+                                  else list(probabilities[i]), default=_default_converter)
+        rows.append((run_id, str(date), int(label), prob_json))
+
+    cur.executemany(
+        "INSERT INTO regime_sequences (run_id, date, predicted_regime, regime_probability) VALUES (?, ?, ?, ?)",
+        rows)
+    conn.commit()
+    conn.close()
+
+
+def get_regime_sequences(run_id, db_path=None):
+    conn = get_connection(db_path)
+    df = pd.read_sql_query(
+        "SELECT date, predicted_regime, regime_probability FROM regime_sequences WHERE run_id = ? ORDER BY date",
+        conn, params=(run_id,))
+    conn.close()
+    return df
