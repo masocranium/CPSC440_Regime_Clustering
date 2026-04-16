@@ -7,16 +7,16 @@ from sklearn.metrics import silhouette_score, pairwise_distances
 
 
 def fit_kernel_pca_kmeans(X, n_components_list=[5, 10, 15],
-                          kernels=['rbf'], k_range=range(2, 7),
+                          kernels=['rbf'], k_range=range(2, 7), 
+                          n_init=20, max_iter=500,
                           random_state=42):
     """
     Kernel PCA + K-Means with grid search over n_components and kernels.
-    Uses median heuristic for gamma.
+    If gamma is None, uses median heuristic for RBF.
     """
     # Median heuristic for RBF gamma
     dists = pairwise_distances(X.values, metric='sqeuclidean')
     median_gamma = 1.0 / np.median(dists[dists > 0])
-
     all_results = {}
     best_sil = -1
     best_config = None
@@ -35,7 +35,7 @@ def fit_kernel_pca_kmeans(X, n_components_list=[5, 10, 15],
                                 columns=[f'KPC_{i+1}' for i in range(Z.shape[1])])
 
             for k in k_range:
-                km = KMeans(n_clusters=k, n_init=20, max_iter=500, random_state=random_state)
+                km = KMeans(n_clusters=k, n_init=n_init, max_iter=max_iter, random_state=random_state)
                 labels = km.fit_predict(Z)
                 sil = silhouette_score(Z, labels)
 

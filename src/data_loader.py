@@ -1,7 +1,5 @@
 import numpy as np
 import pandas as pd
-from scipy.stats import mstats
-from statsmodels.tsa.stattools import adfuller
 DROPS = ['ACOGNO', 'NONBORRES']
 import os
 
@@ -75,19 +73,24 @@ def load_and_transform(filepath=None, max_missing_pct=0.05):
             tcodes.drop(col, inplace=True, errors='ignore')
 
     # Apply stationarity transforms
-    transformed = pd.DataFrame(index=data.index)
+    # Added transformed_cols to avoid fragmented blocks in pandas that would otherwise have low performance
+    transformed_cols = {}
     tcodes_used = {}
     for col in data.columns:
         tc = int(tcodes[col])
-        transformed[col] = transform_series(data[col], tc)
+        transformed_cols[col] = transform_series(data[col], tc)
         tcodes_used[col] = tc
+    transformed = pd.concat(transformed_cols, axis=1)
 
     # Forward fill up to 2 months
     transformed = transformed.ffill(limit=2)
 
     # Drop columns with >max_missing_pct missing
     missing_pct = transformed.isna().mean()
+
     keep_cols = missing_pct[missing_pct <= max_missing_pct].index.tolist()
+    dropped_cols = [c for c in transformed.columns if c not in keep_cols]
+    print(f"[data_loader] dropped {len(dropped_cols)} cols (>{max_missing_pct:.0%} missing): {dropped_cols}")
     transformed = transformed[keep_cols]
     tcodes_used = {k: v for k, v in tcodes_used.items() if k in keep_cols}
 
@@ -96,17 +99,7 @@ def load_and_transform(filepath=None, max_missing_pct=0.05):
 
     dates = transformed.index
 
-    # ADF tests (run on raw stationary series, pre-normalization — scaling doesn't affect stationarity)
-    adf_results = {}
-    for col in list(transformed.columns):
-        try:
-            stat, pval, *_ = adfuller(transformed[col].values, maxlag=12, autolag='AIC')
-            adf_results[col] = {'adf_stat': stat, 'p_value': pval, 'stationary': pval < 0.05}
-        except Exception:
-            adf_results[col] = {'adf_stat': None, 'p_value': None, 'stationary': None}
-
-    return transformed, dates, tcodes_used, adf_results
-
+    return transformed, dates, tcodes_used
 
 def load_nber_recessions(normalized_df):
     """Return NBER recession indicator (1=recession, 0=expansion) aligned to the
@@ -130,3 +123,40 @@ def load_nber_recessions(normalized_df):
         mask = (usrec.index >= start) & (usrec.index <= end)
         usrec[mask] = 1
     return usrec.astype(int)
+
+
+def build_multiclass_regime_labels(normalized_df):
+    """4-class regime labels for supervised multi-class LDA.
+
+    Classes:
+      0 = Normal expansion       (default)
+      1 = Recession              (NBER USREC)
+      2 = Stagflation            (non-recession high-inflation periods)
+      3 = Overheating            (non-recession low-unemployment / accelerating-growth periods)
+
+    Stagflation and overheating periods are manually labeled per the approach
+    in the project README (NBER + auxiliary macro indicators). When periods
+    overlap, NBER recession takes precedence.
+    """
+    nber = load_nber_recessions(normalized_df)
+
+    labels = pd.Series(0, index=normalized_df.index, name='regime4', dtype=int)
+    labels[nber == 1] = 1
+
+    stagflation_periods = [
+        ('1975-04-01', '1979-12-01'),  # between the two 1970s recessions
+        ('2021-04-01', '2023-06-01'),  # post-COVID inflation spike
+    ]
+    for start, end in stagflation_periods:
+        mask = (labels.index >= start) & (labels.index <= end) & (labels == 0)
+        labels[mask] = 2
+
+    overheating_periods = [
+        ('1997-01-01', '2000-12-01'),  # dot-com boom
+        ('2005-01-01', '2007-11-01'),  # pre-GFC housing boom
+    ]
+    for start, end in overheating_periods:
+        mask = (labels.index >= start) & (labels.index <= end) & (labels == 0)
+        labels[mask] = 3
+
+    return labels.astype(int)
