@@ -21,7 +21,7 @@ from data_loader import load_and_transform, load_nber_recessions, load_oecd_cli_
 from preprocessor import preprocess_data
 from db import DBUtils
 
-from evaluation import manifold_metrics, cluster_metrics, econometric
+from evaluation import manifold_metrics, cluster_metrics, econometric, structural_breaks
 
 
 RESULTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'results'))
@@ -124,6 +124,15 @@ def evaluate_run(run_id, db_path=None, results_dir=None):
         metrics.update(m3)
     except Exception as exc:
         print(f"[run_evaluation] Layer 3 failed: {exc!r}")
+
+    # Layer 3.5: Structural break concordance (model-free ground truth)
+    try:
+        m35 = structural_breaks.compute_all(
+            X_ref_aligned, labels,
+            transformed=transformed, dates=Z_df.index)
+        metrics.update(m35)
+    except Exception as exc:
+        print(f"[run_evaluation] Layer 3.5 failed: {exc!r}")
 
     DBUtils.save_evaluation_metrics(run_id, metrics, db_path=db_path)
     print(f"[run_evaluation] run_id={run_id} wrote {len(metrics)} metrics")
