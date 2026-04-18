@@ -26,6 +26,7 @@ from models import (
     baseline_pca_kmeans,
     pca_gmm,
     lda_kmeans,
+    qda_kmeans,
     gaussian_hmm,
     kernel_pca_kmeans,
     spectral_hmm,
@@ -123,6 +124,33 @@ def _run_lda_kmeans(cfg, X_preprocessed, class_labels):
     }
 
 
+def _run_qda_kmeans(cfg, X_preprocessed, class_labels):
+    qcfg = cfg['qda']
+    kcfg = cfg['kmeans']
+    mode = qcfg['mode']
+
+    cv_cfg = cfg.get('temporal_cv', {})
+    temporal_cv_split = cv_cfg.get('split_date') if cv_cfg.get('enabled') else None
+
+    best, _, cv_results = qda_kmeans.fit_qda_kmeans(
+        X_preprocessed, class_labels,
+        mode=mode,
+        k_range=kcfg['k_range'],
+        n_init=kcfg['n_init'],
+        max_iter=kcfg['max_iter'],
+        random_state=kcfg['random_state'],
+        temporal_cv_split=temporal_cv_split,
+    )
+    return {
+        'best': best,
+        'cv_results': cv_results,
+        'dates': best['Z_qda'].index,
+        'labels': best['labels'],
+        'Z': best['Z_qda'],
+        'probs': None,
+    }
+
+
 def _run_gaussian_hmm(cfg, X_preprocessed):
     hcfg = cfg['hmm']
     best, _ = gaussian_hmm.fit_gaussian_hmm(
@@ -216,6 +244,7 @@ MODEL_DISPATCH = {
     'PCA+KMeans': _run_baseline,
     'PCA+GMM': _run_pca_gmm,
     'LDA+KMeans': _run_lda_kmeans,
+    'QDA+KMeans': _run_qda_kmeans,
     'GaussianHMM': _run_gaussian_hmm,
     'KernelPCA+KMeans': _run_kernel_pca,
     'SC-HMM': _run_spectral_hmm,
@@ -256,6 +285,18 @@ def _persist_model_result(run_id, model_name, results, db_path):
             run_id,
             mode=best['mode'],
             n_discriminants=best['Z_lda'].shape[1],
+            silhouette_score=best['silhouette'],
+            best_k=best['model_km'].n_clusters,
+            cv_best_k_train=cv.get('best_k_train'),
+            cv_train_silhouette=cv.get('train_silhouette'),
+            db_path=db_path,
+        )
+    elif model_name == 'QDA+KMeans':
+        cv = results.get('cv_results') or {}
+        DBUtils.save_qda_result(
+            run_id,
+            mode=best['mode'],
+            n_features=best['Z_qda'].shape[1],
             silhouette_score=best['silhouette'],
             best_k=best['model_km'].n_clusters,
             cv_best_k_train=cv.get('best_k_train'),
@@ -375,15 +416,20 @@ def run_experiment(config_path, db_path=None, results_dir=None):
           f"model_config_id={model_config_id} run_id={run_id}")
 
     # -- Train --
-    if model_name == 'LDA+KMeans':
-        mode = cfg['lda']['mode']
+    if model_name in ('LDA+KMeans', 'QDA+KMeans'):
+        model_cls = cfg.get('lda') or cfg.get('qda')
+        mode = model_cls['mode']
         if mode == 'binary':
             class_labels = load_nber_recessions(transformed).loc[X_preprocessed.index]
         elif mode == 'multiclass':
             class_labels = build_multiclass_regime_labels(transformed).loc[X_preprocessed.index]
         else:
-            raise ValueError(f"Unknown LDA mode {mode!r}")
-        results = _run_lda_kmeans(cfg, X_preprocessed, class_labels)
+            raise ValueError(f"Unknown mode {mode!r}")
+            
+        if model_name == 'LDA+KMeans':
+            results = _run_lda_kmeans(cfg, X_preprocessed, class_labels)
+        else:
+            results = _run_qda_kmeans(cfg, X_preprocessed, class_labels)
     else:
         results = MODEL_DISPATCH[model_name](cfg, X_preprocessed)
 

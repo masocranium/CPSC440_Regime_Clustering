@@ -1,0 +1,21 @@
+model_name: "QDA+KMeans"
+enabled: true
+
+preprocessing:
+  winsor_sigma: 5.0
+  # No PCA here because QDA needs the raw features, but QDA will fail with collinearity or too many features compared to samples if `n_features > n_samples` or `n_features` is very large.
+  # Actually, FRED-MD has 120 features, so we should probably apply PCA *before* QDA, just like GaussianHMM, unless regularization is used in QDA.
+  pca_variance: 0.95
+
+qda:
+  mode: "multiclass"  # or 'binary'
+
+kmeans:
+  k_range: [3, 4, 5, 6]
+  n_init: 20
+  max_iter: 500
+  random_state: 42
+
+temporal_cv:
+  enabled: true
+  split_date: "2000-01-01"

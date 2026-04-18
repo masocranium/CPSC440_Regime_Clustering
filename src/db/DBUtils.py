@@ -385,3 +385,16 @@ def get_regime_sequences(run_id, db_path=None):
         conn, params=(run_id,))
     conn.close()
     return df
+
+# ---- Results: QDA ----
+
+def save_qda_result(run_id, mode, n_features, silhouette_score, best_k,
+                    cv_best_k_train=None, cv_train_silhouette=None, db_path=None):
+    conn = get_connection(db_path)
+    conn.execute(
+        "INSERT OR REPLACE INTO results_qda (run_id, mode, n_features, silhouette_score, best_k, cv_best_k_train, cv_train_silhouette) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (run_id, mode, int(n_features), float(silhouette_score), int(best_k),
+         int(cv_best_k_train) if cv_best_k_train is not None else None,
+         float(cv_train_silhouette) if cv_train_silhouette is not None else None))
+    conn.commit()
+    conn.close()
