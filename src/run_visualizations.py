@@ -1,0 +1,258 @@
+"""
+Visualization tools for evaluating and understanding the regime clustering experiments.
+
+Usage:
+    # Compare all runs (e.g. ARI across models)
+    python -m src.run_visualizations --compare
+    
+    # Plot embedding and timeline for a specific run
+    python -m src.run_visualizations --run-id 1
+"""
+import os
+import sys
+import sqlite3
+import argparse
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+# Ensure src is in the python path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from data_loader import load_and_transform, load_nber_recessions
+from db.DBUtils import DB_PATH
+
+RESULTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'results'))
+
+
+def get_db_connection(db_path=None):
+    if db_path is None:
+        db_path = DB_PATH
+    return sqlite3.connect(db_path)
+
+
+def load_run_data(run_id, results_dir=None):
+    """Load the raw embedding, labels, and dates for a given run ID."""
+    if results_dir is None:
+        results_dir = RESULTS_DIR
+    
+    embedding_path = os.path.join(results_dir, f'run_{run_id}', 'embedding.npz')
+    if not os.path.exists(embedding_path):
+        raise FileNotFoundError(f"Embedding file not found for run {run_id} at {embedding_path}")
+        
+    data = np.load(embedding_path, allow_pickle=True)
+    dates = pd.DatetimeIndex([pd.Timestamp(str(d)) for d in data['dates']])
+    
+    # Z can be varied dimensions, handle gracefully
+    Z = data['Z']
+    labels = data['labels']
+    try:
+        probs = data['probs'] if data['probs'].size else None
+    except:
+        probs = None
+        
+    return Z, labels, probs, dates
+
+
+def plot_embedding(run_id, db_path=None, results_dir=None):
+    """Plot a 2D scatter of the latent space embedding colored by cluster assignment."""
+    print(f"Plotting embedding for run {run_id}...")
+    Z, labels, probs, dates = load_run_data(run_id, results_dir)
+    
+    # Fetch Model Name for title
+    conn = get_db_connection(db_path)
+    model_name_row = conn.execute(
+        "SELECT m.model_name FROM runs r JOIN model_configs m ON r.model_config_id = m.model_config_id WHERE r.run_id = ?",
+        (run_id,)
+    ).fetchone()
+    model_name = model_name_row[0] if model_name_row else 'Unknown Model'
+    conn.close()
+
+    plt.figure(figsize=(10, 8))
+    
+    if Z.shape[1] >= 2:
+        scatter = plt.scatter(Z[:, 0], Z[:, 1], c=labels, cmap='Set1', s=15, alpha=0.7)
+        plt.xlabel('Component 1 (or Latent Dim 1)')
+        plt.ylabel('Component 2 (or Latent Dim 2)')
+    else:
+        scatter = plt.scatter(Z[:, 0], np.zeros_like(Z[:, 0]), c=labels, cmap='Set1', s=15, alpha=0.7)
+        plt.xlabel('Component 1 (or Latent Dim 1)')
+        plt.yticks([])
+
+    plt.title(f'Latent Manifold Embedding ({model_name} - Run {run_id})')
+    plt.colorbar(scatter, label='Regime/Cluster Label', ticks=np.unique(labels))
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_regime_timeline(run_id, db_path=None, results_dir=None):
+    """Plot the regime assignments over time with shaded NBER recession backgrounds."""
+    print(f"Plotting regime timeline for run {run_id}...")
+    Z, labels, probs, dates = load_run_data(run_id, results_dir)
+    
+    conn = get_db_connection(db_path)
+    model_name_row = conn.execute(
+        "SELECT m.model_name FROM runs r JOIN model_configs m ON r.model_config_id = m.model_config_id WHERE r.run_id = ?",
+        (run_id,)
+    ).fetchone()
+    model_name = model_name_row[0] if model_name_row else 'Unknown Model'
+    conn.close()
+
+    # Need NBER recessions 
+    df, tcodes = load_and_transform()
+    nber = load_nber_recessions(df)
+    
+    # Align NBER to the embedding dates
+    nber_aligned = nber.loc[dates]
+
+    plt.figure(figsize=(15, 4))
+    
+    # Plot assigned regimes
+    plt.step(dates, labels, where='post', label='Predicted Regime', color='blue', linewidth=2)
+    
+    # Shade NBER recessions
+    active_recession = False
+    start_date = None
+    for date, is_rec in nber_aligned.items():
+        if is_rec and not active_recession:
+            active_recession = True
+            start_date = date
+        elif not is_rec and active_recession:
+            active_recession = False
+            plt.axvspan(start_date, date, color='grey', alpha=0.3, lw=0)
+            start_date = None
+            
+    # Catch trailing recession
+    if active_recession and start_date is not None:
+        plt.axvspan(start_date, nber_aligned.index[-1], color='grey', alpha=0.3, lw=0)
+        
+    # Dummy plot simply for legend of the shading
+    plt.axvspan(dates[0], dates[0], color='grey', alpha=0.3, label='NBER Recession')
+
+    plt.title(f'Historical Regime Classification ({model_name} - Run {run_id})')
+    plt.xlabel('Date')
+    plt.ylabel('Regime Label')
+    plt.yticks(np.unique(labels))
+    plt.legend(loc='upper right')
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_regime_frequencies(run_id, db_path=None, results_dir=None):
+    """Plot the percentage distribution of each predicted cluster."""
+    print(f"Plotting regime frequencies for run {run_id}...")
+    Z, labels, probs, dates = load_run_data(run_id, results_dir)
+    
+    # Count frequencies
+    unique_labels, counts = np.unique(labels, return_counts=True)
+    percentages = (counts / len(labels)) * 100
+    
+    plt.figure(figsize=(8, 5))
+    bar_plot = sns.barplot(x=unique_labels, y=percentages, palette='Set2')
+    
+    plt.title(f'Cluster Utilization Frequencies (Run {run_id})')
+    plt.xlabel('Assigned Regime Label')
+    plt.ylabel('Percentage of Time Spent in Regime (%)')
+    
+    # Add percentage text on top of bars
+    for i, p in enumerate(percentages):
+        bar_plot.annotate(f'{p:.1f}%', (i, p), ha='center', va='bottom', fontsize=10)
+        
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_model_comparison(db_path=None):
+    """Plot a 2x2 grid comparing ARI, Trustworthiness, Silhouette, and QPS across models."""
+    print("Plotting model comparison across metrics...")
+    conn = get_db_connection(db_path)
+    
+    query = """
+    SELECT 
+        m.model_name,
+        r.run_id,
+        e_ari.metric_value as nber_ari,
+        e_trust.metric_value as trustworthiness,
+        e_sil.metric_value as silhouette,
+        e_qps.metric_value as qps
+    FROM runs r
+    JOIN model_configs m ON r.model_config_id = m.model_config_id
+    LEFT JOIN results_evaluation e_ari 
+        ON r.run_id = e_ari.run_id AND e_ari.metric_name = 'ari_nber' AND e_ari.metric_layer = 'cluster'
+    LEFT JOIN results_evaluation e_trust 
+        ON r.run_id = e_trust.run_id AND e_trust.metric_name = 'trustworthiness' AND e_trust.metric_layer = 'manifold'
+    LEFT JOIN results_evaluation e_sil
+        ON r.run_id = e_sil.run_id AND e_sil.metric_name = 'silhouette' AND e_sil.metric_layer = 'cluster'
+    LEFT JOIN results_evaluation e_qps
+        ON r.run_id = e_qps.run_id AND e_qps.metric_name = 'qps_nber' AND e_qps.metric_layer = 'econ'
+    """
+    
+    df = pd.read_sql_query(query, conn)
+    conn.close()
+    
+    if df.empty or df['nber_ari'].isna().all():
+        print("No evaluation data found in the database. Ensure runs have been evaluated.")
+        return
+        
+    # Get latest run per model
+    latest_runs = df.sort_values('run_id', ascending=False).drop_duplicates(subset=['model_name'])
+    
+    fig, axes = plt.subplots(2, 2, figsize=(18, 12))
+    
+    # 1. ARI against NBER
+    df_ari = latest_runs.dropna(subset=['nber_ari']).sort_values('nber_ari', ascending=False)
+    sns.barplot(x='nber_ari', y='model_name', data=df_ari, ax=axes[0, 0], palette='viridis')
+    axes[0, 0].set_title('Clustering Validity: NBER Concordance (ARI)')
+    axes[0, 0].set_xlabel('Adjusted Rand Index (ARI - Higher is better)')
+    axes[0, 0].set_ylabel('')
+    
+    # 2. Trustworthiness T(15)
+    df_trust = latest_runs.dropna(subset=['trustworthiness']).sort_values('trustworthiness', ascending=False)
+    if not df_trust.empty:
+        sns.barplot(x='trustworthiness', y='model_name', data=df_trust, ax=axes[0, 1], palette='magma')
+        axes[0, 1].set_title('Manifold Quality: Trustworthiness (k=15)')
+        axes[0, 1].set_xlabel('Trustworthiness (Higher is better)')
+        axes[0, 1].set_ylabel('')
+        axes[0, 1].set_xlim(0, 1.05)
+
+    # 3. Silhouette Score
+    df_sil = latest_runs.dropna(subset=['silhouette']).sort_values('silhouette', ascending=False)
+    if not df_sil.empty:
+        sns.barplot(x='silhouette', y='model_name', data=df_sil, ax=axes[1, 0], palette='coolwarm')
+        axes[1, 0].set_title('Internal Cluster Validity: Silhouette Score')
+        axes[1, 0].set_xlabel('Silhouette Coefficient (Higher is better)')
+        axes[1, 0].set_ylabel('')
+
+    # 4. QPS Score
+    df_qps = latest_runs.dropna(subset=['qps']).sort_values('qps', ascending=True)
+    if not df_qps.empty:
+        sns.barplot(x='qps', y='model_name', data=df_qps, ax=axes[1, 1], palette='crest')
+        axes[1, 1].set_title('Econometric Error vs NBER: QPS Score')
+        axes[1, 1].set_xlabel('Quadratic Probability Score (Lower is better)')
+        axes[1, 1].set_ylabel('')
+
+    plt.tight_layout()
+    plt.show()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description="Visualize Regime Clustering Experiments")
+    parser.add_argument('--run-id', type=int, help="Plot embedding and timeline for a specific run ID")
+    parser.add_argument('--compare', action='store_true', help="Plot evaluation metrics comparison across all models")
+    
+    args = parser.parse_args()
+    
+    if args.compare:
+        plot_model_comparison()
+        
+    if args.run_id is not None:
+        try:
+            plot_embedding(args.run_id)
+            plot_regime_timeline(args.run_id)
+            plot_regime_frequencies(args.run_id)
+        except Exception as e:
+            print(f"Failed to plot run {args.run_id}: {e}")
+            
+    if not args.compare and args.run_id is None:
+        parser.print_help()
