@@ -100,7 +100,7 @@ def fit_mixture_vae(X, latent_dim=5, n_clusters=3, hidden_dims=[128, 64],
     np.random.seed(random_state)
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    X_tensor = torch.FloatTensor(X.values).to(device)
+    X_tensor = torch.FloatTensor(np.ascontiguousarray(X.values)).to(device)
 
     model = MixtureVAE(X.shape[1], latent_dim, n_clusters, hidden_dims).to(device)
 

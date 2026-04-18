@@ -2,10 +2,11 @@ import os
 import json
 import hashlib
 import sqlite3
+import datetime
 import numpy as np
 import pandas as pd
 
-DB_PATH = os.path.join(os.path.dirname(__file__), '..', '..', 'runs.db')
+DB_PATH = os.path.join(os.path.dirname(__file__), '..', '..', 'results', 'runs.db')
 
 
 def _default_converter(o):
@@ -15,11 +16,15 @@ def _default_converter(o):
         return float(o)
     if isinstance(o, np.ndarray):
         return o.tolist()
+    if isinstance(o, (datetime.date, datetime.datetime, pd.Timestamp)):
+        return o.isoformat()
     raise TypeError(f'Object of type {o.__class__.__name__} is not JSON serializable')
 
 
 def get_connection(db_path=None):
-    return sqlite3.connect(db_path or DB_PATH)
+    path = db_path or DB_PATH
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return sqlite3.connect(path)
 
 
 def init_db(db_path=None):
@@ -227,6 +232,127 @@ def save_mixture_vae_result(run_id, final_elbo, reconstruction_loss, kl_divergen
          int(n_epochs) if n_epochs else None))
     conn.commit()
     conn.close()
+
+
+# ---- Results: Spectral HMM ----
+
+def save_spectral_hmm_result(run_id, n_clusters, silhouette_score, eigenvalues,
+                             eigengaps, startprob, trans_mat, means, covars,
+                             db_path=None):
+    conn = get_connection(db_path)
+    conn.execute(
+        "INSERT OR REPLACE INTO results_spectral_hmm (run_id, n_clusters, silhouette_score, eigenvalues, eigengaps, startprob, trans_mat, means, covars) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (run_id, int(n_clusters), float(silhouette_score),
+         json.dumps(eigenvalues, default=_default_converter),
+         json.dumps(eigengaps, default=_default_converter),
+         json.dumps(startprob, default=_default_converter),
+         json.dumps(trans_mat, default=_default_converter),
+         json.dumps(means, default=_default_converter),
+         json.dumps(covars, default=_default_converter)))
+    conn.commit()
+    conn.close()
+
+
+def get_spectral_hmm_result(run_id, db_path=None):
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT n_clusters, silhouette_score, eigenvalues, eigengaps, startprob, trans_mat, means, covars FROM results_spectral_hmm WHERE run_id = ?",
+        (run_id,))
+    row = cur.fetchone()
+    conn.close()
+    if row:
+        return {
+            'n_clusters': row[0], 'silhouette_score': row[1],
+            'eigenvalues': json.loads(row[2]) if row[2] else None,
+            'eigengaps': json.loads(row[3]) if row[3] else None,
+            'startprob': json.loads(row[4]) if row[4] else None,
+            'trans_mat': json.loads(row[5]) if row[5] else None,
+            'means': json.loads(row[6]) if row[6] else None,
+            'covars': json.loads(row[7]) if row[7] else None,
+        }
+    return None
+
+
+# ---- Results: Evaluation Metrics (universal) ----
+
+def save_evaluation_metric(run_id, layer, name, value, extra=None, db_path=None):
+    extra_json = json.dumps(extra, default=_default_converter) if extra is not None else None
+    conn = get_connection(db_path)
+    conn.execute(
+        "INSERT OR REPLACE INTO results_evaluation (run_id, metric_layer, metric_name, metric_value, metric_extra) VALUES (?, ?, ?, ?, ?)",
+        (run_id, layer, name, float(value) if value is not None else None, extra_json))
+    conn.commit()
+    conn.close()
+
+
+def save_evaluation_metrics(run_id, metrics, db_path=None):
+    """Bulk-insert a dict of {(layer, name): (value, extra)}."""
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    rows = []
+    for (layer, name), payload in metrics.items():
+        if isinstance(payload, tuple):
+            value, extra = payload
+        else:
+            value, extra = payload, None
+        extra_json = json.dumps(extra, default=_default_converter) if extra is not None else None
+        rows.append((run_id, layer, name,
+                     float(value) if value is not None else None, extra_json))
+    cur.executemany(
+        "INSERT OR REPLACE INTO results_evaluation (run_id, metric_layer, metric_name, metric_value, metric_extra) VALUES (?, ?, ?, ?, ?)",
+        rows)
+    conn.commit()
+    conn.close()
+
+
+def get_evaluation_metrics(run_id, db_path=None):
+    conn = get_connection(db_path)
+    df = pd.read_sql_query(
+        "SELECT metric_layer, metric_name, metric_value, metric_extra FROM results_evaluation WHERE run_id = ? ORDER BY metric_layer, metric_name",
+        conn, params=(run_id,))
+    conn.close()
+    return df
+
+
+def get_run_metadata(run_id, db_path=None):
+    """Join runs + model_configs + feature_sets for one run."""
+    conn = get_connection(db_path)
+    cur = conn.cursor()
+    cur.execute(
+        """SELECT r.run_id, r.model_config_id, r.feature_set_id, r.run_date,
+                  r.data_start_date, r.data_end_date,
+                  mc.model_name, mc.hyperparameters_hash, mc.hyperparameters,
+                  fs.feature_set_hash
+           FROM runs r
+           JOIN model_configs mc ON r.model_config_id = mc.model_config_id
+           JOIN feature_sets fs ON r.feature_set_id = fs.feature_set_id
+           WHERE r.run_id = ?""",
+        (run_id,))
+    row = cur.fetchone()
+    conn.close()
+    if not row:
+        return None
+    return {
+        'run_id': row[0], 'model_config_id': row[1], 'feature_set_id': row[2],
+        'run_date': row[3], 'data_start_date': row[4], 'data_end_date': row[5],
+        'model_name': row[6], 'hyperparameters_hash': row[7],
+        'hyperparameters': json.loads(row[8]) if row[8] else {},
+        'feature_set_hash': row[9],
+    }
+
+
+def list_runs(db_path=None):
+    conn = get_connection(db_path)
+    df = pd.read_sql_query(
+        """SELECT r.run_id, mc.model_name, r.run_date, r.data_start_date, r.data_end_date,
+                  fs.feature_set_hash
+           FROM runs r
+           JOIN model_configs mc ON r.model_config_id = mc.model_config_id
+           JOIN feature_sets fs ON r.feature_set_id = fs.feature_set_id
+           ORDER BY r.run_id""", conn)
+    conn.close()
+    return df
 
 
 # ---- Regime Sequences (universal) ----

@@ -104,6 +104,34 @@ CREATE TABLE IF NOT EXISTS results_mixture_vae (
     FOREIGN KEY (run_id) REFERENCES runs (run_id)
 );
 
+CREATE TABLE IF NOT EXISTS results_spectral_hmm (
+    run_id INTEGER PRIMARY KEY,
+    n_clusters INTEGER,
+    silhouette_score REAL,
+    eigenvalues TEXT,
+    eigengaps TEXT,
+    startprob TEXT,
+    trans_mat TEXT,
+    means TEXT,
+    covars TEXT,
+    FOREIGN KEY (run_id) REFERENCES runs (run_id)
+);
+
+CREATE TABLE IF NOT EXISTS results_evaluation (
+    evaluation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL,
+    metric_layer TEXT NOT NULL,
+    metric_name TEXT NOT NULL,
+    metric_value REAL,
+    metric_extra TEXT,
+    created_date TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (run_id) REFERENCES runs (run_id),
+    UNIQUE (run_id, metric_layer, metric_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_results_evaluation_run
+    ON results_evaluation (run_id, metric_layer);
+
 CREATE TABLE IF NOT EXISTS regime_sequences (
     sequence_id INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id INTEGER NOT NULL,
