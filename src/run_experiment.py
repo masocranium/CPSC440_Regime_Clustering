@@ -11,6 +11,7 @@ Usage
 """
 import os
 import sys
+import copy
 import argparse
 import numpy as np
 import pandas as pd
@@ -381,8 +382,38 @@ def _cache_embedding(run_id, results, results_dir):
 
 # ---- Top-level entry point ----
 
-def run_experiment(config_path, db_path=None, results_dir=None):
-    """Execute Phase 1 + Phase 2 for a single config file. Returns run_id."""
+def _override_random_state(cfg, seed):
+    """Recursively override every `random_state` key in the config with `seed`.
+
+    Configs store `random_state` under varying nested sections (e.g. `kmeans`,
+    `gmm`, `training`, `spectral`) — walking the tree keeps callers agnostic.
+    The override flows through to the hyperparameters_hash so each seed is
+    recorded as a distinct model_config_id.
+    """
+    cfg = copy.deepcopy(cfg)
+
+    def _walk(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k == 'random_state':
+                    node[k] = int(seed)
+                else:
+                    _walk(v)
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item)
+
+    _walk(cfg)
+    return cfg
+
+
+def run_experiment(config_path, db_path=None, results_dir=None, seed_override=None):
+    """Execute Phase 1 + Phase 2 for a single config file. Returns run_id.
+
+    If `seed_override` is provided, every `random_state` in the config is
+    replaced with that value before hashing/training. This lets callers do
+    multi-seed sweeps without editing YAML files.
+    """
     if results_dir is None:
         results_dir = RESULTS_DIR
 
@@ -392,6 +423,9 @@ def run_experiment(config_path, db_path=None, results_dir=None):
     model_name = cfg['model_name']
     if model_name not in MODEL_DISPATCH:
         raise ValueError(f"Unknown model_name {model_name!r} in {config_path}")
+
+    if seed_override is not None:
+        cfg = _override_random_state(cfg, seed_override)
 
     # -- Phase 1: transforms + feature-set hashing --
     transformed, tcodes_used = load_and_transform()
@@ -456,8 +490,44 @@ def main():
     parser.add_argument('--db', default=None, help="Optional SQLite path (defaults to ../runs.db).")
     parser.add_argument('--results-dir', default=None,
                         help="Optional results directory (defaults to ../results).")
+    parser.add_argument('--n-runs', type=int, default=1,
+                        help="Number of seeds to sweep. Seeds are base_seed..base_seed+n_runs-1.")
+    parser.add_argument('--base-seed', type=int, default=None,
+                        help="First seed in the sweep. If unset, the config's random_state is used "
+                             "for the first run and subsequent runs use base+1, base+2, ...")
     args = parser.parse_args()
-    run_experiment(args.config, db_path=args.db, results_dir=args.results_dir)
+
+    if args.n_runs <= 1 and args.base_seed is None:
+        run_experiment(args.config, db_path=args.db, results_dir=args.results_dir)
+        return
+
+    base = args.base_seed
+    if base is None:
+        cfg_probe = load_config(os.path.basename(args.config))
+        base = _find_first_random_state(cfg_probe) or 42
+
+    for i in range(max(args.n_runs, 1)):
+        seed = base + i
+        print(f"\n--- seed {seed} ({i + 1}/{args.n_runs}) ---")
+        run_experiment(args.config, db_path=args.db,
+                       results_dir=args.results_dir, seed_override=seed)
+
+
+def _find_first_random_state(cfg):
+    """Return the first `random_state` found in a nested config, or None."""
+    if isinstance(cfg, dict):
+        for k, v in cfg.items():
+            if k == 'random_state':
+                return v
+            found = _find_first_random_state(v)
+            if found is not None:
+                return found
+    elif isinstance(cfg, list):
+        for item in cfg:
+            found = _find_first_random_state(item)
+            if found is not None:
+                return found
+    return None
 
 
 if __name__ == '__main__':

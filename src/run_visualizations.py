@@ -2,11 +2,17 @@
 Visualization tools for evaluating and understanding the regime clustering experiments.
 
 Usage:
-    # Compare all runs (e.g. ARI across models)
+    # Compare all models using exemplar runs (multi-seed-aware)
     python -m src.run_visualizations --compare
-    
-    # Plot embedding and timeline for a specific run
+
+    # Plot a specific run_id directly
     python -m src.run_visualizations --run-id 1
+
+    # Plot the exemplar run for a specific model
+    python -m src.run_visualizations --exemplar MixtureVAE
+
+    # Plot the exemplar run for every model
+    python -m src.run_visualizations --all-exemplars
 """
 import os
 import sys
@@ -22,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from data_loader import load_and_transform, load_nber_recessions
 from db.DBUtils import DB_PATH
+from select_exemplar import select_exemplars
 
 RESULTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'results'))
 
@@ -190,13 +197,32 @@ def plot_model_comparison(db_path=None):
     
     df = pd.read_sql_query(query, conn)
     conn.close()
-    
+
     if df.empty or df['nber_ari'].isna().all():
         print("No evaluation data found in the database. Ensure runs have been evaluated.")
         return
-        
-    # Get latest run per model
-    latest_runs = df.sort_values('run_id', ascending=False).drop_duplicates(subset=['model_name'])
+
+    # Pick one exemplar run_id per model using the agreed selection rules
+    # (silhouette for KMeans-family, BIC for GMM/HMM, ELBO for VAE). This
+    # replaces the old "latest run" heuristic, which was wrong in multi-seed
+    # world — a later seed is not the same as a better seed.
+    exemplars = select_exemplars(db_path=db_path or DB_PATH)
+    exemplar_run_ids = {name: info['run_id'] for name, info in exemplars.items()}
+    if exemplar_run_ids:
+        latest_runs = df[df['run_id'].isin(exemplar_run_ids.values())].copy()
+        # If a model has an exemplar but no evaluation row yet, fall back to
+        # whatever the DB has so the plot is not silently missing a model.
+        missing = set(exemplar_run_ids.values()) - set(latest_runs['run_id'])
+        if missing:
+            print(f"[compare] warning: exemplars {sorted(missing)} have no "
+                  f"evaluation rows — plotting the most recent run for those models instead.")
+            fallback = (df[~df['model_name'].isin(latest_runs['model_name'])]
+                        .sort_values('run_id', ascending=False)
+                        .drop_duplicates(subset=['model_name']))
+            latest_runs = pd.concat([latest_runs, fallback], ignore_index=True)
+    else:
+        # No exemplars (e.g. brand new DB) — preserve the old behavior.
+        latest_runs = df.sort_values('run_id', ascending=False).drop_duplicates(subset=['model_name'])
     
     fig, axes = plt.subplots(2, 2, figsize=(18, 12))
     
@@ -236,23 +262,54 @@ def plot_model_comparison(db_path=None):
     plt.show()
 
 
+def _plot_run(run_id):
+    try:
+        plot_embedding(run_id)
+        plot_regime_timeline(run_id)
+        plot_regime_frequencies(run_id)
+    except Exception as e:
+        print(f"Failed to plot run {run_id}: {e}")
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="Visualize Regime Clustering Experiments")
     parser.add_argument('--run-id', type=int, help="Plot embedding and timeline for a specific run ID")
-    parser.add_argument('--compare', action='store_true', help="Plot evaluation metrics comparison across all models")
-    
+    parser.add_argument('--compare', action='store_true',
+                        help="Plot evaluation metrics comparison across all models (uses exemplar runs)")
+    parser.add_argument('--exemplar', default=None,
+                        help="Plot the exemplar run for this model_name (e.g. MixtureVAE)")
+    parser.add_argument('--all-exemplars', action='store_true',
+                        help="Plot every exemplar run — one model at a time")
+
     args = parser.parse_args()
-    
+
     if args.compare:
         plot_model_comparison()
-        
+
+    if args.exemplar is not None:
+        picks = select_exemplars(only_model=args.exemplar)
+        if args.exemplar not in picks:
+            print(f"No exemplar found for model {args.exemplar!r}. "
+                  f"Check spelling; known models: {list(picks.keys())}")
+        else:
+            info = picks[args.exemplar]
+            print(f"[exemplar] {args.exemplar} -> run_id={info['run_id']} "
+                  f"({info['metric']}={info['value']:.6g})")
+            _plot_run(info['run_id'])
+
+    if args.all_exemplars:
+        picks = select_exemplars()
+        if not picks:
+            print("No exemplars available.")
+        else:
+            for name, info in picks.items():
+                print(f"\n=== {name} (run_id={info['run_id']}, "
+                      f"{info['metric']}={info['value']:.6g}) ===")
+                _plot_run(info['run_id'])
+
     if args.run_id is not None:
-        try:
-            plot_embedding(args.run_id)
-            plot_regime_timeline(args.run_id)
-            plot_regime_frequencies(args.run_id)
-        except Exception as e:
-            print(f"Failed to plot run {args.run_id}: {e}")
-            
-    if not args.compare and args.run_id is None:
+        _plot_run(args.run_id)
+
+    if not any([args.compare, args.run_id is not None,
+                args.exemplar is not None, args.all_exemplars]):
         parser.print_help()

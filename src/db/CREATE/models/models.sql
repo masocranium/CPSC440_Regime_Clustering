@@ -78,6 +78,17 @@ CREATE TABLE IF NOT EXISTS results_lda (
     FOREIGN KEY (run_id) REFERENCES runs (run_id)
 );
 
+CREATE TABLE IF NOT EXISTS results_qda (
+    run_id INTEGER PRIMARY KEY,
+    mode TEXT,
+    n_features INTEGER,
+    silhouette_score REAL,
+    best_k INTEGER,
+    cv_best_k_train INTEGER,
+    cv_train_silhouette REAL,
+    FOREIGN KEY (run_id) REFERENCES runs (run_id)
+);
+
 CREATE TABLE IF NOT EXISTS results_gaussian_hmm (
     run_id INTEGER PRIMARY KEY,
     log_likelihood REAL,
