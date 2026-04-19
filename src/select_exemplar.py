@@ -46,34 +46,59 @@ SELECTION_RULES = {
 }
 
 
-def _fetch_candidates(conn, model_name, table, metric_col):
-    """Return list of (run_id, metric_value, model_config_id) for a model."""
+def _fetch_candidates(conn, model_name, table, metric_col, k=None):
+    """Return list of (run_id, metric_value, model_config_id) for a model.
+
+    If `k` is provided, only rows where the results table's `k` column equals
+    that value are returned. All results_* tables expose `k` uniformly.
+    """
+    params = [model_name]
+    k_clause = ""
+    if k is not None:
+        k_clause = f" AND t.k = ?"
+        params.append(int(k))
     sql = f"""
         SELECT r.run_id, t.{metric_col}, r.model_config_id
         FROM runs r
         JOIN model_configs mc ON r.model_config_id = mc.model_config_id
         JOIN {table} t ON r.run_id = t.run_id
         WHERE mc.model_name = ?
-          AND t.{metric_col} IS NOT NULL
+          AND t.{metric_col} IS NOT NULL{k_clause}
         ORDER BY r.run_id
     """
-    return conn.execute(sql, (model_name,)).fetchall()
+    return conn.execute(sql, params).fetchall()
 
 
-def select_exemplars(db_path=DEFAULT_DB, only_model=None):
+def _resolve_k_for_model(k, model_name):
+    """Accept scalar int, per-model dict, or None. Return int or None."""
+    if k is None:
+        return None
+    if isinstance(k, dict):
+        return k.get(model_name)
+    return int(k)
+
+
+def select_exemplars(db_path=DEFAULT_DB, only_model=None, k=None):
     """Return dict: model_name -> {run_id, metric, value, direction, n_candidates}.
 
-    Models with zero runs in the DB are silently skipped. Models with runs
-    but no non-null metric are reported with value=None so you notice the gap.
+    Parameters
+    ----------
+    k : int, dict, or None
+        If int, restrict every model's candidate pool to runs at that K.
+        If dict (e.g. {'PCA+GMM': 3, 'GaussianHMM': 5}), apply per model.
+        If None (default), consider all runs — the historical behavior.
+
+    Models with zero runs matching the filter are silently skipped.
     """
     conn = sqlite3.connect(db_path)
     out = {}
     for model_name, (table, metric_col, direction) in SELECTION_RULES.items():
         if only_model and model_name != only_model:
             continue
-        rows = _fetch_candidates(conn, model_name, table, metric_col)
+        k_for_model = _resolve_k_for_model(k, model_name)
+        rows = _fetch_candidates(conn, model_name, table, metric_col, k=k_for_model)
         if not rows:
-            continue  # model never ran, or no seed produced a metric
+            continue  # model never ran at this K, or no seed produced a metric
 
         pick = max(rows, key=lambda r: r[1]) if direction == 'max' else min(rows, key=lambda r: r[1])
         out[model_name] = {
@@ -81,6 +106,7 @@ def select_exemplars(db_path=DEFAULT_DB, only_model=None):
             'metric': metric_col,
             'value': float(pick[1]),
             'direction': direction,
+            'k': k_for_model,
             'n_candidates': len(rows),
             'all_candidates': [{'run_id': r[0], 'value': float(r[1])} for r in rows],
         }
@@ -108,11 +134,13 @@ def main():
                         help=f"Output JSON path (default {DEFAULT_OUT}).")
     parser.add_argument('--model', default=None,
                         help="If set, only resolve this one model_name.")
+    parser.add_argument('--k', type=int, default=None,
+                        help="If set, restrict candidates to runs at this K.")
     parser.add_argument('--no-write', action='store_true',
                         help="Print summary but do not write the JSON file.")
     args = parser.parse_args()
 
-    exemplars = select_exemplars(db_path=args.db, only_model=args.model)
+    exemplars = select_exemplars(db_path=args.db, only_model=args.model, k=args.k)
     if not exemplars:
         print("No exemplars found. Is the DB path correct and are any runs finished?")
         return

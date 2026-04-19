@@ -289,8 +289,12 @@ def plot_minmax_heatmap(run_id, db_path=None, results_dir=None):
     plt.show()
 
 
-def plot_model_comparison(db_path=None):
-    """Plot a 2x2 grid comparing ARI, Trustworthiness, Silhouette, and QPS across models."""
+def plot_model_comparison(db_path=None, k=None):
+    """Plot a 2x2 grid comparing ARI, Trustworthiness, Silhouette, and QPS across models.
+
+    `k` is forwarded to select_exemplars — scalar int pins every model at that K,
+    a dict (e.g. {'PCA+GMM': 3, 'GaussianHMM': 5}) pins per model.
+    """
     print("Plotting model comparison across metrics...")
     conn = get_db_connection(db_path)
     
@@ -325,7 +329,7 @@ def plot_model_comparison(db_path=None):
     # (silhouette for KMeans-family, BIC for GMM/HMM, ELBO for VAE). This
     # replaces the old "latest run" heuristic, which was wrong in multi-seed
     # world — a later seed is not the same as a better seed.
-    exemplars = select_exemplars(db_path=db_path or DB_PATH)
+    exemplars = select_exemplars(db_path=db_path or DB_PATH, k=k)
     exemplar_run_ids = {name: info['run_id'] for name, info in exemplars.items()}
     if exemplar_run_ids:
         latest_runs = df[df['run_id'].isin(exemplar_run_ids.values())].copy()
@@ -386,8 +390,24 @@ def _plot_run(run_id):
         plot_embedding(run_id)
         plot_regime_timeline(run_id)
         plot_regime_frequencies(run_id)
+        plot_time_series_clustering(run_id)
+        plot_minmax_heatmap(run_id)
     except Exception as e:
         print(f"Failed to plot run {run_id}: {e}")
+
+
+def _parse_k_per_model(spec):
+    """Parse '--k-per-model "PCA+GMM=3,GaussianHMM=5"' into a dict."""
+    if not spec:
+        return None
+    out = {}
+    for item in spec.split(','):
+        item = item.strip()
+        if not item:
+            continue
+        name, _, val = item.rpartition('=')
+        out[name.strip()] = int(val.strip())
+    return out
 
 
 if __name__ == '__main__':
@@ -399,43 +419,44 @@ if __name__ == '__main__':
                         help="Plot the exemplar run for this model_name (e.g. MixtureVAE)")
     parser.add_argument('--all-exemplars', action='store_true',
                         help="Plot every exemplar run — one model at a time")
+    parser.add_argument('--k', type=int, default=None,
+                        help="Pin every model's exemplar to runs at this K.")
+    parser.add_argument('--k-per-model', default=None,
+                        help='Per-model K pins, e.g. "PCA+GMM=3,GaussianHMM=5". '
+                             'Overrides --k for named models.')
 
     args = parser.parse_args()
 
+    # Per-model spec wins if both are given; falls back to the scalar --k.
+    k_filter = _parse_k_per_model(args.k_per_model) or args.k
+
     if args.compare:
-        plot_model_comparison()
+        plot_model_comparison(k=k_filter)
 
     if args.exemplar is not None:
-        picks = select_exemplars(only_model=args.exemplar)
+        picks = select_exemplars(only_model=args.exemplar, k=k_filter)
         if args.exemplar not in picks:
-            print(f"No exemplar found for model {args.exemplar!r}. "
-                  f"Check spelling; known models: {list(picks.keys())}")
+            print(f"No exemplar found for model {args.exemplar!r}"
+                  + (f" at k={k_filter}" if k_filter is not None else "")
+                  + f". Check spelling; known models: {list(picks.keys())}")
         else:
             info = picks[args.exemplar]
             print(f"[exemplar] {args.exemplar} -> run_id={info['run_id']} "
-                  f"({info['metric']}={info['value']:.6g})")
+                  f"(k={info.get('k')}, {info['metric']}={info['value']:.6g})")
             _plot_run(info['run_id'])
 
     if args.all_exemplars:
-        picks = select_exemplars()
+        picks = select_exemplars(k=k_filter)
         if not picks:
             print("No exemplars available.")
         else:
             for name, info in picks.items():
                 print(f"\n=== {name} (run_id={info['run_id']}, "
-                      f"{info['metric']}={info['value']:.6g}) ===")
+                      f"k={info.get('k')}, {info['metric']}={info['value']:.6g}) ===")
                 _plot_run(info['run_id'])
 
     if args.run_id is not None:
-
-        try:
-            plot_embedding(args.run_id)
-            plot_regime_timeline(args.run_id)
-            plot_regime_frequencies(args.run_id)
-            plot_time_series_clustering(args.run_id)
-            plot_minmax_heatmap(args.run_id)
-        except Exception as e:
-            print(f"Failed to plot run {args.run_id}: {e}")
+        _plot_run(args.run_id)
             
     if not args.compare and args.run_id is None:
         parser.print_help()
