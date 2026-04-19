@@ -162,6 +162,9 @@ def _run_gaussian_hmm(cfg, X_preprocessed):
         covariance_type=hcfg['covariance_type'],
         n_restarts=hcfg['n_restarts'],
         tolerance=float(hcfg['tolerance']),
+        transmat_diag_prior=float(hcfg.get('transmat_diag_prior', 50.0)),
+        transmat_offdiag_prior=float(hcfg.get('transmat_offdiag_prior', 1.0)),
+        startprob_prior=float(hcfg.get('startprob_prior', 1.0)),
     )
     return {
         'best': best,
