@@ -21,6 +21,7 @@ import argparse
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
 import seaborn as sns
 
 # Ensure src is in the python path
@@ -170,6 +171,124 @@ def plot_regime_frequencies(run_id, db_path=None, results_dir=None):
     plt.show()
 
 
+def plot_time_series_clustering(run_id, db_path=None, results_dir=None):
+    """Plot the state probabilities over time as a stackplot."""
+    print(f"Plotting time series clustering probabilities for run {run_id}...")
+    Z, labels, probs, dates = load_run_data(run_id, results_dir)
+    
+    if probs is None or probs.size == 0 or len(probs.shape) != 2:
+        # Fallback for non-probabilistic models: convert hard labels to one-hot
+        unique_labels = np.sort(np.unique(labels))
+        label_to_pos = {label: i for i, label in enumerate(unique_labels)}
+        probs = np.zeros((len(labels), len(unique_labels)), dtype=float)
+        for i, label in enumerate(labels):
+            probs[i, label_to_pos[label]] = 1.0
+        print("Probabilities not available; using one-hot encoded hard regime assignments.")
+        
+    conn = get_db_connection(db_path)
+    model_name_row = conn.execute(
+        "SELECT m.model_name FROM runs r JOIN model_configs m ON r.model_config_id = m.model_config_id WHERE r.run_id = ?",
+        (run_id,)
+    ).fetchone()
+    model_name = model_name_row[0] if model_name_row else 'Unknown Model'
+    conn.close()
+
+    n_components = probs.shape[1]
+    state_df = pd.DataFrame(
+        probs,
+        columns=[f"Regime {i}" for i in range(n_components)],
+        index=dates
+    )
+
+    plt.figure(figsize=(15, 6))
+    plt.stackplot(dates, *state_df.T.values, labels=state_df.columns, alpha=0.8)
+    plt.xlabel('Date')
+    plt.ylabel('Probability')
+    plt.title(f'State Probabilities Over Time ({model_name} - Run {run_id})')
+    plt.legend(loc='upper left')
+    plt.grid(True, alpha=0.3)
+    
+    ax = plt.gca()
+    ax.xaxis.set_major_locator(mdates.YearLocator(4))
+    ax.xaxis.set_major_formatter(mdates.DateFormatter('%Y'))
+    plt.gcf().autofmt_xdate()
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_minmax_heatmap(run_id, db_path=None, results_dir=None):
+    """Plot min-max normalized regime statistics for key economic indicators."""
+    print(f"Plotting min-max heatmap for run {run_id}...")
+    Z, labels, probs, dates = load_run_data(run_id, results_dir)
+    
+    conn = get_db_connection(db_path)
+    model_name_row = conn.execute(
+        "SELECT m.model_name FROM runs r JOIN model_configs m ON r.model_config_id = m.model_config_id WHERE r.run_id = ?",
+        (run_id,)
+    ).fetchone()
+    model_name = model_name_row[0] if model_name_row else 'Unknown Model'
+    conn.close()
+
+    # Load transformed data directly from the project's data folder.
+    data_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), '..', 'data', 'fred_md', 'current.csv')
+    )
+    df, _ = load_and_transform(filepath=data_path)
+
+    # Align to run dates and drop any unmatched timestamps.
+    common_dates = df.index.intersection(dates)
+    if common_dates.empty:
+        print("No overlapping dates between run output and transformed data.")
+        return
+    if len(common_dates) < len(dates):
+        print(f"Date alignment dropped {len(dates) - len(common_dates)} unmatched timestamps.")
+    df_aligned = df.loc[common_dates].copy()
+    labels_aligned = pd.Series(labels, index=dates).loc[common_dates].values
+    
+    # List of key indicators
+    key_indicators = ['RPI', 'UNRATE', 'FEDFUNDS', 'CPIAUCSL', 'S&P 500']
+    available_indicators = [col for col in key_indicators if col in df_aligned.columns]
+    
+    if not available_indicators:
+        print("No key indicators found in the dataset for min-max heatmap.")
+        return
+
+    df_aligned['Regime'] = labels_aligned
+    regime_summary = df_aligned.groupby('Regime')[available_indicators].mean()
+    
+    # Min-max normalization
+    denom = regime_summary.max() - regime_summary.min()
+    # Replace 0 denominators with 1e-10 to prevent NaN
+    denom = denom.replace(0, 1e-10)
+    regime_summary_norm = (regime_summary - regime_summary.min()) / denom
+    
+    plt.figure(figsize=(10, 8))
+    ax = sns.heatmap(
+        regime_summary_norm.T, 
+        annot=False,
+        cmap='YlGnBu', 
+        fmt='.2f',
+        linewidths=.5,
+        cbar_kws={'label': 'Normalized Value'}
+    )
+
+    # Manual annotations avoid seaborn/matplotlib backend issues where not all
+    # annotation texts render in some environments.
+    values = regime_summary_norm.T.to_numpy(dtype=float)
+    for i in range(values.shape[0]):
+        for j in range(values.shape[1]):
+            v = values[i, j]
+            txt_color = 'white' if v >= 0.6 else '#222222'
+            ax.text(j + 0.5, i + 0.5, f"{v:.2f}", ha='center', va='center', color=txt_color, fontsize=10)
+
+    plt.title(f'Min-Max Normalized Regime Statistics ({model_name} - Run {run_id})', fontsize=14, pad=20)
+    plt.xlabel('Regime', fontsize=12)
+    plt.ylabel('FRED Statistic', fontsize=12)
+    plt.yticks(rotation=0)
+    plt.tight_layout()
+    plt.show()
+
+
 def plot_model_comparison(db_path=None):
     """Plot a 2x2 grid comparing ARI, Trustworthiness, Silhouette, and QPS across models."""
     print("Plotting model comparison across metrics...")
@@ -308,8 +427,15 @@ if __name__ == '__main__':
                 _plot_run(info['run_id'])
 
     if args.run_id is not None:
-        _plot_run(args.run_id)
 
-    if not any([args.compare, args.run_id is not None,
-                args.exemplar is not None, args.all_exemplars]):
+        try:
+            plot_embedding(args.run_id)
+            plot_regime_timeline(args.run_id)
+            plot_regime_frequencies(args.run_id)
+            plot_time_series_clustering(args.run_id)
+            plot_minmax_heatmap(args.run_id)
+        except Exception as e:
+            print(f"Failed to plot run {args.run_id}: {e}")
+            
+    if not args.compare and args.run_id is None:
         parser.print_help()
