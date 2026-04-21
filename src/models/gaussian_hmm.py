@@ -25,63 +25,81 @@ def fit_gaussian_hmm(Z, n_states_range=range(2, 6), random_state=42, n_iter=200,
       - startprob_prior: scalar pseudo-count on initial state distribution.
     Returns best model and all results.
     """
+    if isinstance(covariance_type, str):
+        covariance_type = [covariance_type]
+
     results = {}
-    for n in n_states_range:
-        best_ll = -np.inf
-        best_model = None
+    for cov_type in covariance_type:
+        for n in n_states_range:
+            best_ll = -np.inf
+            best_model = None
 
-        transmat_prior = _build_transmat_prior(n, transmat_diag_prior, transmat_offdiag_prior)
+            transmat_prior = _build_transmat_prior(n, transmat_diag_prior, transmat_offdiag_prior)
 
-        # Multiple random restarts
-        for seed in range(n_restarts):
-            try:
-                hmm = GaussianHMM(
-                    n_components=n,
-                    covariance_type=covariance_type,
-                    n_iter=n_iter,
-                    random_state=random_state + seed,
-                    tol=tolerance,
-                    transmat_prior=transmat_prior,
-                    startprob_prior=startprob_prior,
-                )
-                hmm.fit(Z.values)
-                ll = hmm.score(Z.values)
-                if ll > best_ll:
-                    best_ll = ll
-                    best_model = hmm
-            except Exception:
+            # Multiple random restarts
+            for seed in range(n_restarts):
+                try:
+                    hmm = GaussianHMM(
+                        n_components=n,
+                        covariance_type=cov_type,
+                        n_iter=n_iter,
+                        random_state=random_state + seed,
+                        tol=tolerance,
+                        transmat_prior=transmat_prior,
+                        startprob_prior=startprob_prior,
+                    )
+                    hmm.fit(Z.values)
+                    ll = hmm.score(Z.values)
+                    if ll > best_ll:
+                        best_ll = ll
+                        best_model = hmm
+                except Exception:
+                    continue
+
+            if best_model is None:
                 continue
+            
+            # calculate n_params based on cov_type for BIC penalty
+            if cov_type == 'full':
+                cov_params = n * Z.shape[1] * (Z.shape[1] + 1) // 2
+            elif cov_type == 'diag':
+                cov_params = n * Z.shape[1]
+            elif cov_type == 'tied':
+                cov_params = Z.shape[1] * (Z.shape[1] + 1) // 2
+            elif cov_type == 'spherical':
+                cov_params = n
+            else:
+                cov_params = n * Z.shape[1] # fallback to diag
+                
+            n_params = n * Z.shape[1] + cov_params + n * (n - 1) + (n - 1)
+            
+            bic = -2 * best_ll + n_params * np.log(len(Z))
+            aic = -2 * best_ll + 2 * n_params
 
-        if best_model is None:
-            continue
+            labels = best_model.predict(Z.values)
+            probs = best_model.predict_proba(Z.values)
 
-        n_params = n * Z.shape[1] + n * Z.shape[1] * (Z.shape[1] + 1) // 2 + n * n + n
-        bic = -2 * best_ll + n_params * np.log(len(Z))
-        aic = -2 * best_ll + 2 * n_params
-
-        labels = best_model.predict(Z.values)
-        probs = best_model.predict_proba(Z.values)
-
-        results[n] = {
-            'model': best_model,
-            'labels': labels,
-            'probabilities': probs,
-            'log_likelihood': best_ll,
-            'bic': bic,
-            'aic': aic,
-            'transmat': best_model.transmat_,
-            'startprob': best_model.startprob_,
-            'means': best_model.means_,
-            'covars': best_model.covars_,
-            'converged': best_model.monitor_.converged,
-            'n_iter': best_model.monitor_.iter,
-        }
+            config = (cov_type, n)
+            results[config] = {
+                'model': best_model,
+                'labels': labels,
+                'probabilities': probs,
+                'log_likelihood': best_ll,
+                'bic': bic,
+                'aic': aic,
+                'transmat': best_model.transmat_,
+                'startprob': best_model.startprob_,
+                'means': best_model.means_,
+                'covars': best_model.covars_,
+                'converged': best_model.monitor_.converged,
+                'n_iter': best_model.monitor_.iter,
+            }
 
     if not results:
         raise RuntimeError("All HMM fits failed")
 
-    best_n = min(results, key=lambda k: results[k]['bic'])
-    return results[best_n], results
+    best_config = min(results, key=lambda k: results[k]['bic'])
+    return results[best_config], results
 
 
 def get_regime_probabilities(model_result, Z):
