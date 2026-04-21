@@ -21,6 +21,11 @@ def qps(p_recession, nber):
     """
     p = np.asarray(p_recession, dtype=float)
     r = np.asarray(nber, dtype=float)
+    
+    # Check if probabilities are actually output instead of hard labels
+    if np.all(np.isin(p, [0, 1])):
+        return float('nan') # QPS is invalid for hard distance-assigned labels like KMeans
+        
     return float(2.0 * np.mean((p - r) ** 2))
 
 
@@ -29,7 +34,11 @@ def lps(p_recession, nber, eps=1e-10):
 
     LPS = -(1/T) Σ [R_t log p_t + (1-R_t) log (1-p_t)].
     """
-    p = np.clip(np.asarray(p_recession, dtype=float), eps, 1.0 - eps)
+    p = np.asarray(p_recession, dtype=float)
+    if np.all(np.isin(p, [0, 1])):
+        return float('nan') # LPS is invalid for hard distance-assigned labels
+        
+    p = np.clip(p, eps, 1.0 - eps)
     r = np.asarray(nber, dtype=float)
     return float(-np.mean(r * np.log(p) + (1 - r) * np.log(1 - p)))
 
