@@ -24,6 +24,29 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from db import DBUtils
 
 
+_RESULTS_TABLES = (
+    'results_kmeans', 'results_gmm', 'results_lda', 'results_qda',
+    'results_gaussian_hmm', 'results_mixture_vae', 'results_spectral_hmm',
+)
+
+
+def _fetch_k_map(db_path=None):
+    """Return {run_id: k} by unioning the `k` column across every results_* table."""
+    conn = DBUtils.get_connection(db_path)
+    frames = []
+    for t in _RESULTS_TABLES:
+        try:
+            frames.append(pd.read_sql_query(f"SELECT run_id, k FROM {t}", conn))
+        except Exception:
+            pass
+    conn.close()
+    if not frames:
+        return {}
+    merged = pd.concat(frames, ignore_index=True).dropna(subset=['k'])
+    merged = merged.drop_duplicates('run_id')
+    return dict(zip(merged['run_id'].astype(int), merged['k'].astype(int)))
+
+
 # README §4.6 column → (metric_layer, metric_name) in results_evaluation.
 # QPS only exists for probabilistic models; missing → "N/A".
 SUMMARY_COLUMNS = [
@@ -85,15 +108,16 @@ def build_summary(db_path=None, all_runs=False, include_extras=False):
         runs = runs.sort_values('run_id').drop_duplicates('model_name', keep='last')
 
     columns = SUMMARY_COLUMNS + (EXTRA_COLUMNS if include_extras else [])
+    k_map = _fetch_k_map(db_path=db_path)
     rows = []
     for _, run_row in runs.iterrows():
         run_id = int(run_row['run_id'])
         metrics_df = DBUtils.get_evaluation_metrics(run_id, db_path=db_path)
-        row = {'Model': run_row['model_name'], 'run_id': run_id}
+        row = {'Model': run_row['model_name'], 'run_id': run_id, 'k': k_map.get(run_id)}
         row.update(_pivot_one_run(metrics_df, columns))
         rows.append(row)
 
-    df = pd.DataFrame(rows, columns=['Model', 'run_id'] + [c[0] for c in columns])
+    df = pd.DataFrame(rows, columns=['Model', 'run_id', 'k'] + [c[0] for c in columns])
     return df
 
 
@@ -104,6 +128,8 @@ def to_markdown(df):
     for col in df.columns:
         if col in ('Model', 'run_id'):
             fmt_df[col] = df[col].astype(str)
+        elif col == 'k':
+            fmt_df[col] = df[col].map(lambda v: '—' if pd.isna(v) else str(int(v)))
         else:
             fmt_df[col] = df[col].map(lambda v, c=col: _format_value(v, c))
 
