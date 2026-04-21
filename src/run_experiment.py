@@ -37,6 +37,24 @@ from models import (
 RESULTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'results'))
 
 
+def _override_seed(obj, seed):
+    """Recursively overwrite every `random_state` entry in a config-like dict.
+
+    Multi-seed evaluation hinges on every stochastic component (KMeans, GMM,
+    HMM restarts, VAE init, spectral Laplacian eigendecomp tiebreakers)
+    seeing the same seed, so walk the whole tree instead of hard-coding paths.
+    """
+    if isinstance(obj, dict):
+        for k, v in list(obj.items()):
+            if k == 'random_state':
+                obj[k] = int(seed)
+            else:
+                _override_seed(v, seed)
+    elif isinstance(obj, list):
+        for item in obj:
+            _override_seed(item, seed)
+
+
 # ---- Preprocessing dispatch ----
 
 def _preprocess(transformed, prep_cfg):
@@ -381,8 +399,13 @@ def _cache_embedding(run_id, results, results_dir):
 
 # ---- Top-level entry point ----
 
-def run_experiment(config_path, db_path=None, results_dir=None):
-    """Execute Phase 1 + Phase 2 for a single config file. Returns run_id."""
+def run_experiment(config_path, db_path=None, results_dir=None, seed_override=None):
+    """Execute Phase 1 + Phase 2 for a single config file. Returns run_id.
+
+    If `seed_override` is provided, every `random_state` in the loaded config
+    is replaced, and it is also recorded under cfg['seed'] so each seeded run
+    hashes to a distinct model_config_id in the DB.
+    """
     if results_dir is None:
         results_dir = RESULTS_DIR
 
@@ -392,6 +415,10 @@ def run_experiment(config_path, db_path=None, results_dir=None):
     model_name = cfg['model_name']
     if model_name not in MODEL_DISPATCH:
         raise ValueError(f"Unknown model_name {model_name!r} in {config_path}")
+
+    if seed_override is not None:
+        _override_seed(cfg, int(seed_override))
+        cfg['seed'] = int(seed_override)
 
     # -- Phase 1: transforms + feature-set hashing --
     transformed, tcodes_used = load_and_transform()
@@ -456,8 +483,11 @@ def main():
     parser.add_argument('--db', default=None, help="Optional SQLite path (defaults to ../runs.db).")
     parser.add_argument('--results-dir', default=None,
                         help="Optional results directory (defaults to ../results).")
+    parser.add_argument('--seed', type=int, default=None,
+                        help="Override every random_state in the config with this seed.")
     args = parser.parse_args()
-    run_experiment(args.config, db_path=args.db, results_dir=args.results_dir)
+    run_experiment(args.config, db_path=args.db, results_dir=args.results_dir,
+                   seed_override=args.seed)
 
 
 if __name__ == '__main__':

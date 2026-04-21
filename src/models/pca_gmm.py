@@ -2,6 +2,7 @@
 import numpy as np
 import pandas as pd
 from sklearn.mixture import GaussianMixture
+from sklearn.metrics import silhouette_score
 
 
 def fit_pca_gmm(Z, k_range=range(2, 7), random_state=42,
@@ -18,10 +19,13 @@ def fit_pca_gmm(Z, k_range=range(2, 7), random_state=42,
         gmm.fit(Z.values)
         labels = gmm.predict(Z.values)
         probs = gmm.predict_proba(Z.values)
+        sil = (silhouette_score(Z.values, labels)
+               if len(np.unique(labels)) > 1 else float('nan'))
         results[k] = {
             'model': gmm,
             'labels': labels,
             'probabilities': probs,
+            'silhouette': sil,
             'bic': gmm.bic(Z.values),
             'aic': gmm.aic(Z.values),
             'log_likelihood': gmm.score(Z.values) * len(Z),
