@@ -2,15 +2,20 @@
 model_name: GaussianHMM
 
 preprocessing:
-  pca_variance: 0.95
+  pca_variance: 0.80
   winsor_sigma: 5.0
 
 hmm:
   n_states_range: [2, 3, 4, 5]
-  covariance_type: full
+  covariance_type: diag
   n_iter: 200                  # Baum-Welch (EM) max iterations
   tolerance: 1e-4
-  n_restarts: 5                # multiple random starts, keep best log-likelihood
+  n_restarts: 20                # multiple random starts, keep best log-likelihood
   random_state: 42
+  # Dirichlet priors on transition matrix (pseudo-counts).
+  # prior=1 -> MLE (no regularization). Higher diagonal = stickier regimes.
+  transmat_diag_prior: 50.0
+  transmat_offdiag_prior: 1.0
+  startprob_prior: 1.0
 
 selection: bic

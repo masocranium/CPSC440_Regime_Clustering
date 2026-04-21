@@ -46,8 +46,11 @@ CREATE TABLE IF NOT EXISTS two_stage_runs (
     FOREIGN KEY (stage2_run_id) REFERENCES runs (run_id)
 );
 
+-- `k` = number of regimes/clusters/states for this run. Canonical across all
+-- results_* tables so viz can filter uniformly via WHERE k = ?.
 CREATE TABLE IF NOT EXISTS results_kmeans (
     run_id INTEGER PRIMARY KEY,
+    k INTEGER,
     inertia REAL,
     silhouette_score REAL,
     centroids TEXT,
@@ -58,6 +61,7 @@ CREATE TABLE IF NOT EXISTS results_kmeans (
 
 CREATE TABLE IF NOT EXISTS results_gmm (
     run_id INTEGER PRIMARY KEY,
+    k INTEGER,
     log_likelihood REAL,
     bic REAL,
     aic REAL,
@@ -69,6 +73,7 @@ CREATE TABLE IF NOT EXISTS results_gmm (
 
 CREATE TABLE IF NOT EXISTS results_lda (
     run_id INTEGER PRIMARY KEY,
+    k INTEGER,
     mode TEXT,
     n_discriminants INTEGER,
     silhouette_score REAL,
@@ -78,8 +83,21 @@ CREATE TABLE IF NOT EXISTS results_lda (
     FOREIGN KEY (run_id) REFERENCES runs (run_id)
 );
 
+CREATE TABLE IF NOT EXISTS results_qda (
+    run_id INTEGER PRIMARY KEY,
+    k INTEGER,
+    mode TEXT,
+    n_features INTEGER,
+    silhouette_score REAL,
+    best_k INTEGER,
+    cv_best_k_train INTEGER,
+    cv_train_silhouette REAL,
+    FOREIGN KEY (run_id) REFERENCES runs (run_id)
+);
+
 CREATE TABLE IF NOT EXISTS results_gaussian_hmm (
     run_id INTEGER PRIMARY KEY,
+    k INTEGER,
     log_likelihood REAL,
     aic REAL,
     bic REAL,
@@ -94,6 +112,7 @@ CREATE TABLE IF NOT EXISTS results_gaussian_hmm (
 
 CREATE TABLE IF NOT EXISTS results_mixture_vae (
     run_id INTEGER PRIMARY KEY,
+    k INTEGER,
     final_elbo REAL,
     reconstruction_loss REAL,
     kl_divergence REAL,
@@ -106,6 +125,7 @@ CREATE TABLE IF NOT EXISTS results_mixture_vae (
 
 CREATE TABLE IF NOT EXISTS results_spectral_hmm (
     run_id INTEGER PRIMARY KEY,
+    k INTEGER,
     n_clusters INTEGER,
     silhouette_score REAL,
     eigenvalues TEXT,

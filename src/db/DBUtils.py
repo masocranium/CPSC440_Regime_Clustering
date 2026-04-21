@@ -27,12 +27,31 @@ def get_connection(db_path=None):
     return sqlite3.connect(path)
 
 
+_RESULTS_TABLES_WITH_K = (
+    'results_kmeans', 'results_gmm', 'results_lda', 'results_qda',
+    'results_gaussian_hmm', 'results_mixture_vae', 'results_spectral_hmm',
+)
+
+
+def _migrate_add_k_columns(conn):
+    """Add `k INTEGER` to each results_* table on pre-existing DBs.
+
+    SQLite has no `ADD COLUMN IF NOT EXISTS`; we inspect PRAGMA and skip if
+    the column already exists. Safe to run every init.
+    """
+    for table in _RESULTS_TABLES_WITH_K:
+        cols = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if 'k' not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN k INTEGER")
+
+
 def init_db(db_path=None):
     schema_path = os.path.join(os.path.dirname(__file__), 'CREATE', 'models', 'models.sql')
     with open(schema_path) as f:
         schema_sql = f.read()
     conn = get_connection(db_path)
     conn.executescript(schema_sql)
+    _migrate_add_k_columns(conn)
     conn.commit()
     conn.close()
 
@@ -141,12 +160,13 @@ def create_two_stage_run(stage1_run_id, stage2_run_id, data_start_date=None, dat
 
 # ---- Results: KMeans ----
 
-def save_kmeans_result(run_id, inertia, silhouette_score, centroids, converged=True, n_iter=None, db_path=None):
+def save_kmeans_result(run_id, inertia, silhouette_score, centroids, converged=True, n_iter=None, k=None, db_path=None):
     centroids_json = json.dumps(centroids, default=_default_converter) if centroids is not None else None
     conn = get_connection(db_path)
     conn.execute(
-        "INSERT OR REPLACE INTO results_kmeans (run_id, inertia, silhouette_score, centroids, converged, n_iter) VALUES (?, ?, ?, ?, ?, ?)",
-        (run_id, float(inertia) if inertia else None, float(silhouette_score), centroids_json,
+        "INSERT OR REPLACE INTO results_kmeans (run_id, k, inertia, silhouette_score, centroids, converged, n_iter) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (run_id, int(k) if k is not None else None,
+         float(inertia) if inertia else None, float(silhouette_score), centroids_json,
          1 if converged else 0, n_iter))
     conn.commit()
     conn.close()
@@ -154,11 +174,13 @@ def save_kmeans_result(run_id, inertia, silhouette_score, centroids, converged=T
 
 # ---- Results: GMM ----
 
-def save_gmm_result(run_id, log_likelihood, bic, aic, covariance_type, n_components, converged=True, db_path=None):
+def save_gmm_result(run_id, log_likelihood, bic, aic, covariance_type, n_components, converged=True, k=None, db_path=None):
     conn = get_connection(db_path)
+    # `k` mirrors n_components; kept separate so viz can filter uniformly.
+    k_val = int(k) if k is not None else int(n_components)
     conn.execute(
-        "INSERT OR REPLACE INTO results_gmm (run_id, log_likelihood, bic, aic, covariance_type, n_components, converged) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (run_id, float(log_likelihood), float(bic), float(aic), covariance_type, int(n_components),
+        "INSERT OR REPLACE INTO results_gmm (run_id, k, log_likelihood, bic, aic, covariance_type, n_components, converged) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (run_id, k_val, float(log_likelihood), float(bic), float(aic), covariance_type, int(n_components),
          1 if converged else 0))
     conn.commit()
     conn.close()
@@ -167,11 +189,13 @@ def save_gmm_result(run_id, log_likelihood, bic, aic, covariance_type, n_compone
 # ---- Results: LDA ----
 
 def save_lda_result(run_id, mode, n_discriminants, silhouette_score, best_k,
-                    cv_best_k_train=None, cv_train_silhouette=None, db_path=None):
+                    cv_best_k_train=None, cv_train_silhouette=None, k=None, db_path=None):
     conn = get_connection(db_path)
+    # `k` mirrors best_k for canonical cross-model filtering.
+    k_val = int(k) if k is not None else int(best_k)
     conn.execute(
-        "INSERT OR REPLACE INTO results_lda (run_id, mode, n_discriminants, silhouette_score, best_k, cv_best_k_train, cv_train_silhouette) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (run_id, mode, int(n_discriminants), float(silhouette_score), int(best_k),
+        "INSERT OR REPLACE INTO results_lda (run_id, k, mode, n_discriminants, silhouette_score, best_k, cv_best_k_train, cv_train_silhouette) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (run_id, k_val, mode, int(n_discriminants), float(silhouette_score), int(best_k),
          int(cv_best_k_train) if cv_best_k_train is not None else None,
          float(cv_train_silhouette) if cv_train_silhouette is not None else None))
     conn.commit()
@@ -180,18 +204,19 @@ def save_lda_result(run_id, mode, n_discriminants, silhouette_score, best_k,
 
 # ---- Results: Gaussian HMM ----
 
-def save_gaussian_hmm_result(run_id, model, bic, aic, log_likelihood, db_path=None):
+def save_gaussian_hmm_result(run_id, model, bic, aic, log_likelihood, k=None, db_path=None):
     start_prob_json = json.dumps(model.startprob_, default=_default_converter)
     trans_mat_json = json.dumps(model.transmat_, default=_default_converter)
     means_json = json.dumps(model.means_, default=_default_converter)
     covars_json = json.dumps(model.covars_, default=_default_converter)
     converged = model.monitor_.converged if hasattr(model, 'monitor_') else True
     n_iter = model.monitor_.iter if hasattr(model, 'monitor_') else model.n_iter
+    k_val = int(k) if k is not None else int(model.n_components)
 
     conn = get_connection(db_path)
     conn.execute(
-        "INSERT OR REPLACE INTO results_gaussian_hmm (run_id, log_likelihood, aic, bic, converged, n_iter, start_prob, trans_mat, means, covars) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (run_id, float(log_likelihood), float(aic), float(bic), 1 if converged else 0, int(n_iter),
+        "INSERT OR REPLACE INTO results_gaussian_hmm (run_id, k, log_likelihood, aic, bic, converged, n_iter, start_prob, trans_mat, means, covars) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (run_id, k_val, float(log_likelihood), float(aic), float(bic), 1 if converged else 0, int(n_iter),
          start_prob_json, trans_mat_json, means_json, covars_json))
     conn.commit()
     conn.close()
@@ -221,11 +246,12 @@ def get_gaussian_hmm_result(run_id, db_path=None):
 
 def save_mixture_vae_result(run_id, final_elbo, reconstruction_loss, kl_divergence,
                             temporal_loss=None, latent_dim=None, n_clusters=None,
-                            n_epochs=None, db_path=None):
+                            n_epochs=None, k=None, db_path=None):
     conn = get_connection(db_path)
+    k_val = int(k) if k is not None else (int(n_clusters) if n_clusters else None)
     conn.execute(
-        "INSERT OR REPLACE INTO results_mixture_vae (run_id, final_elbo, reconstruction_loss, kl_divergence, temporal_loss, latent_dim, n_clusters, n_epochs) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (run_id, float(final_elbo), float(reconstruction_loss), float(kl_divergence),
+        "INSERT OR REPLACE INTO results_mixture_vae (run_id, k, final_elbo, reconstruction_loss, kl_divergence, temporal_loss, latent_dim, n_clusters, n_epochs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (run_id, k_val, float(final_elbo), float(reconstruction_loss), float(kl_divergence),
          float(temporal_loss) if temporal_loss is not None else None,
          int(latent_dim) if latent_dim else None,
          int(n_clusters) if n_clusters else None,
@@ -238,11 +264,12 @@ def save_mixture_vae_result(run_id, final_elbo, reconstruction_loss, kl_divergen
 
 def save_spectral_hmm_result(run_id, n_clusters, silhouette_score, eigenvalues,
                              eigengaps, startprob, trans_mat, means, covars,
-                             db_path=None):
+                             k=None, db_path=None):
     conn = get_connection(db_path)
+    k_val = int(k) if k is not None else int(n_clusters)
     conn.execute(
-        "INSERT OR REPLACE INTO results_spectral_hmm (run_id, n_clusters, silhouette_score, eigenvalues, eigengaps, startprob, trans_mat, means, covars) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (run_id, int(n_clusters), float(silhouette_score),
+        "INSERT OR REPLACE INTO results_spectral_hmm (run_id, k, n_clusters, silhouette_score, eigenvalues, eigengaps, startprob, trans_mat, means, covars) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (run_id, k_val, int(n_clusters), float(silhouette_score),
          json.dumps(eigenvalues, default=_default_converter),
          json.dumps(eigengaps, default=_default_converter),
          json.dumps(startprob, default=_default_converter),
@@ -389,11 +416,12 @@ def get_regime_sequences(run_id, db_path=None):
 # ---- Results: QDA ----
 
 def save_qda_result(run_id, mode, n_features, silhouette_score, best_k,
-                    cv_best_k_train=None, cv_train_silhouette=None, db_path=None):
+                    cv_best_k_train=None, cv_train_silhouette=None, k=None, db_path=None):
     conn = get_connection(db_path)
+    k_val = int(k) if k is not None else int(best_k)
     conn.execute(
-        "INSERT OR REPLACE INTO results_qda (run_id, mode, n_features, silhouette_score, best_k, cv_best_k_train, cv_train_silhouette) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (run_id, mode, int(n_features), float(silhouette_score), int(best_k),
+        "INSERT OR REPLACE INTO results_qda (run_id, k, mode, n_features, silhouette_score, best_k, cv_best_k_train, cv_train_silhouette) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (run_id, k_val, mode, int(n_features), float(silhouette_score), int(best_k),
          int(cv_best_k_train) if cv_best_k_train is not None else None,
          float(cv_train_silhouette) if cv_train_silhouette is not None else None))
     conn.commit()

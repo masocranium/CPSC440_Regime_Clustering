@@ -11,6 +11,7 @@ Usage
 """
 import os
 import sys
+import copy
 import argparse
 import numpy as np
 import pandas as pd
@@ -35,6 +36,19 @@ from models import (
 
 
 RESULTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'results'))
+
+
+def _pin_k(cfg_section, range_key, pinned_key='k'):
+    """If cfg_section has a non-null `pinned_key`, collapse the range to [k].
+
+    Lets a config say `k: 3` to train one model at K=3 instead of sweeping
+    the full `k_range`. Inner selection (n_restarts, n_init) is unchanged,
+    so you still get the best initialization at that K.
+    """
+    pinned = cfg_section.get(pinned_key) if isinstance(cfg_section, dict) else None
+    if pinned is not None:
+        return [int(pinned)]
+    return cfg_section[range_key]
 
 
 # ---- Preprocessing dispatch ----
@@ -66,7 +80,7 @@ def _run_baseline(cfg, X_preprocessed):
     kcfg = cfg['kmeans']
     best, _ = baseline_pca_kmeans.fit_pca_kmeans(
         X_preprocessed,
-        k_range=kcfg['k_range'],
+        k_range=_pin_k(kcfg, 'k_range'),
         random_state=kcfg['random_state'],
     )
     return {
@@ -82,7 +96,7 @@ def _run_pca_gmm(cfg, X_preprocessed):
     gcfg = cfg['gmm']
     best, _ = pca_gmm.fit_pca_gmm(
         X_preprocessed,
-        k_range=gcfg['k_range'],
+        k_range=_pin_k(gcfg, 'k_range'),
         random_state=gcfg['random_state'],
         covariance_type=gcfg['covariance_type'],
         n_init=gcfg['n_init'],
@@ -108,7 +122,7 @@ def _run_lda_kmeans(cfg, X_preprocessed, class_labels):
     best, _, cv_results = lda_kmeans.fit_lda_kmeans(
         X_preprocessed, class_labels,
         mode=mode,
-        k_range=kcfg['k_range'],
+        k_range=_pin_k(kcfg, 'k_range'),
         n_init=kcfg['n_init'],
         max_iter=kcfg['max_iter'],
         random_state=kcfg['random_state'],
@@ -135,7 +149,7 @@ def _run_qda_kmeans(cfg, X_preprocessed, class_labels):
     best, _, cv_results = qda_kmeans.fit_qda_kmeans(
         X_preprocessed, class_labels,
         mode=mode,
-        k_range=kcfg['k_range'],
+        k_range=_pin_k(kcfg, 'k_range'),
         n_init=kcfg['n_init'],
         max_iter=kcfg['max_iter'],
         random_state=kcfg['random_state'],
@@ -155,12 +169,15 @@ def _run_gaussian_hmm(cfg, X_preprocessed):
     hcfg = cfg['hmm']
     best, _ = gaussian_hmm.fit_gaussian_hmm(
         X_preprocessed,
-        n_states_range=hcfg['n_states_range'],
+        n_states_range=_pin_k(hcfg, 'n_states_range'),
         random_state=hcfg['random_state'],
         n_iter=hcfg['n_iter'],
         covariance_type=hcfg['covariance_type'],
         n_restarts=hcfg['n_restarts'],
         tolerance=float(hcfg['tolerance']),
+        transmat_diag_prior=float(hcfg.get('transmat_diag_prior', 50.0)),
+        transmat_offdiag_prior=float(hcfg.get('transmat_offdiag_prior', 1.0)),
+        startprob_prior=float(hcfg.get('startprob_prior', 1.0)),
     )
     return {
         'best': best,
@@ -178,7 +195,7 @@ def _run_kernel_pca(cfg, X_preprocessed):
         X_preprocessed,
         n_components_list=kpcfg['n_components_list'],
         kernels=kpcfg['kernels'],
-        k_range=kcfg['k_range'],
+        k_range=_pin_k(kcfg, 'k_range'),
         n_init=kcfg['n_init'],
         max_iter=kcfg['max_iter'],
         random_state=kpcfg['random_state'],
@@ -202,7 +219,7 @@ def _run_spectral_hmm(cfg, X_preprocessed):
         stats=tuple(rcfg['stats']),
         pca_components=rcfg['pca_components'],
         local_scaling_k=scfg['local_scaling_k'],
-        k_range=pcfg['k_range'],
+        k_range=_pin_k(pcfg, 'k_range'),
         random_state=pcfg['random_state'],
     )
     return {
@@ -218,10 +235,12 @@ def _run_mixture_vae(cfg, X_preprocessed):
     acfg = cfg['architecture']
     tcfg = cfg['training']
     lcfg = cfg['loss']
+    # `k` in architecture overrides n_clusters so the viz layer can pin a K.
+    n_clusters = int(acfg['k']) if acfg.get('k') is not None else acfg['n_clusters']
     best = mixture_vae.fit_mixture_vae(
         X_preprocessed,
         latent_dim=acfg['latent_dim'],
-        n_clusters=acfg['n_clusters'],
+        n_clusters=n_clusters,
         hidden_dims=acfg['hidden_dims'],
         n_epochs=tcfg['n_epochs'],
         lr=tcfg['learning_rate'],
@@ -266,6 +285,7 @@ def _persist_model_result(run_id, model_name, results, db_path):
             centroids=best['centroids'],
             converged=True,
             n_iter=best['n_iter'],
+            k=best['model'].n_clusters,
             db_path=db_path,
         )
     elif model_name == 'PCA+GMM':
@@ -277,6 +297,7 @@ def _persist_model_result(run_id, model_name, results, db_path):
             covariance_type=best['model'].covariance_type,
             n_components=best['model'].n_components,
             converged=best['converged'],
+            k=best['model'].n_components,
             db_path=db_path,
         )
     elif model_name == 'LDA+KMeans':
@@ -289,6 +310,7 @@ def _persist_model_result(run_id, model_name, results, db_path):
             best_k=best['model_km'].n_clusters,
             cv_best_k_train=cv.get('best_k_train'),
             cv_train_silhouette=cv.get('train_silhouette'),
+            k=best['model_km'].n_clusters,
             db_path=db_path,
         )
     elif model_name == 'QDA+KMeans':
@@ -301,6 +323,7 @@ def _persist_model_result(run_id, model_name, results, db_path):
             best_k=best['model_km'].n_clusters,
             cv_best_k_train=cv.get('best_k_train'),
             cv_train_silhouette=cv.get('train_silhouette'),
+            k=best['model_km'].n_clusters,
             db_path=db_path,
         )
     elif model_name == 'GaussianHMM':
@@ -310,6 +333,7 @@ def _persist_model_result(run_id, model_name, results, db_path):
             bic=best['bic'],
             aic=best['aic'],
             log_likelihood=best['log_likelihood'],
+            k=best['model'].n_components,
             db_path=db_path,
         )
     elif model_name == 'KernelPCA+KMeans':
@@ -322,6 +346,7 @@ def _persist_model_result(run_id, model_name, results, db_path):
             centroids=best['model_km'].cluster_centers_,
             converged=True,
             n_iter=best['model_km'].n_iter_,
+            k=best['model_km'].n_clusters,
             db_path=db_path,
         )
     elif model_name == 'SC-HMM':
@@ -336,6 +361,7 @@ def _persist_model_result(run_id, model_name, results, db_path):
             trans_mat=best['transmat'],
             means=best['means'],
             covars=best['covars'],
+            k=best['n_clusters'],
             db_path=db_path,
         )
     elif model_name == 'MixtureVAE':
@@ -348,6 +374,7 @@ def _persist_model_result(run_id, model_name, results, db_path):
             latent_dim=best['latent_dim'],
             n_clusters=best['n_clusters'],
             n_epochs=len(best['history']['total']),
+            k=best['n_clusters'],
             db_path=db_path,
         )
     else:
@@ -381,8 +408,64 @@ def _cache_embedding(run_id, results, results_dir):
 
 # ---- Top-level entry point ----
 
-def run_experiment(config_path, db_path=None, results_dir=None):
-    """Execute Phase 1 + Phase 2 for a single config file. Returns run_id."""
+def _override_random_state(cfg, seed):
+    """Recursively override every `random_state` key in the config with `seed`.
+
+    Configs store `random_state` under varying nested sections (e.g. `kmeans`,
+    `gmm`, `training`, `spectral`) — walking the tree keeps callers agnostic.
+    The override flows through to the hyperparameters_hash so each seed is
+    recorded as a distinct model_config_id.
+    """
+    cfg = copy.deepcopy(cfg)
+
+    def _walk(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k == 'random_state':
+                    node[k] = int(seed)
+                else:
+                    _walk(v)
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item)
+
+    _walk(cfg)
+    return cfg
+
+
+def _override_k(cfg, k):
+    """Inject `k: <int>` into the config section that declares a K-range.
+
+    Model sections are heterogeneous (`kmeans.k_range`, `hmm.n_states_range`,
+    `spectral.k_range`, `architecture.n_clusters`, ...). We walk the tree and
+    add a sibling `k` in any section that has one of those declarations. The
+    downstream runners (_pin_k and the VAE special case) honor `k` when set.
+    Affects the hyperparameters_hash so each K gets a distinct model_config_id.
+    """
+    cfg = copy.deepcopy(cfg)
+    targets = ('k_range', 'n_states_range', 'n_clusters')
+
+    def _walk(node):
+        if isinstance(node, dict):
+            if any(t in node for t in targets):
+                node['k'] = int(k)
+            for v in node.values():
+                _walk(v)
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item)
+
+    _walk(cfg)
+    return cfg
+
+
+def run_experiment(config_path, db_path=None, results_dir=None, seed_override=None, k_override=None):
+    """Execute Phase 1 + Phase 2 for a single config file. Returns run_id.
+
+    If `seed_override` is provided, every `random_state` in the config is
+    replaced with that value before hashing/training. This lets callers do
+    multi-seed sweeps without editing YAML files.
+    """
     if results_dir is None:
         results_dir = RESULTS_DIR
 
@@ -392,6 +475,11 @@ def run_experiment(config_path, db_path=None, results_dir=None):
     model_name = cfg['model_name']
     if model_name not in MODEL_DISPATCH:
         raise ValueError(f"Unknown model_name {model_name!r} in {config_path}")
+
+    if seed_override is not None:
+        cfg = _override_random_state(cfg, seed_override)
+    if k_override is not None:
+        cfg = _override_k(cfg, k_override)
 
     # -- Phase 1: transforms + feature-set hashing --
     transformed, tcodes_used = load_and_transform()
@@ -456,8 +544,44 @@ def main():
     parser.add_argument('--db', default=None, help="Optional SQLite path (defaults to ../runs.db).")
     parser.add_argument('--results-dir', default=None,
                         help="Optional results directory (defaults to ../results).")
+    parser.add_argument('--n-runs', type=int, default=1,
+                        help="Number of seeds to sweep. Seeds are base_seed..base_seed+n_runs-1.")
+    parser.add_argument('--base-seed', type=int, default=None,
+                        help="First seed in the sweep. If unset, the config's random_state is used "
+                             "for the first run and subsequent runs use base+1, base+2, ...")
     args = parser.parse_args()
-    run_experiment(args.config, db_path=args.db, results_dir=args.results_dir)
+
+    if args.n_runs <= 1 and args.base_seed is None:
+        run_experiment(args.config, db_path=args.db, results_dir=args.results_dir)
+        return
+
+    base = args.base_seed
+    if base is None:
+        cfg_probe = load_config(os.path.basename(args.config))
+        base = _find_first_random_state(cfg_probe) or 42
+
+    for i in range(max(args.n_runs, 1)):
+        seed = base + i
+        print(f"\n--- seed {seed} ({i + 1}/{args.n_runs}) ---")
+        run_experiment(args.config, db_path=args.db,
+                       results_dir=args.results_dir, seed_override=seed)
+
+
+def _find_first_random_state(cfg):
+    """Return the first `random_state` found in a nested config, or None."""
+    if isinstance(cfg, dict):
+        for k, v in cfg.items():
+            if k == 'random_state':
+                return v
+            found = _find_first_random_state(v)
+            if found is not None:
+                return found
+    elif isinstance(cfg, list):
+        for item in cfg:
+            found = _find_first_random_state(item)
+            if found is not None:
+                return found
+    return None
 
 
 if __name__ == '__main__':

@@ -4,16 +4,33 @@ import pandas as pd
 from hmmlearn.hmm import GaussianHMM
 
 
+def _build_transmat_prior(n, diag, offdiag):
+    """Dirichlet pseudo-counts: diagonal biases self-transitions (stickiness)."""
+    prior = np.full((n, n), float(offdiag))
+    np.fill_diagonal(prior, float(diag))
+    return prior
+
+
 def fit_gaussian_hmm(Z, n_states_range=range(2, 6), random_state=42, n_iter=200,
-                     covariance_type='full', n_restarts=5, tolerance=1e-4):
+                     covariance_type='full', n_restarts=5, tolerance=1e-4,
+                     transmat_diag_prior=50.0, transmat_offdiag_prior=1.0,
+                     startprob_prior=1.0):
     """
     Fit Gaussian HMM on PCA-reduced data. Select states by BIC.
+
+    Dirichlet priors (pseudo-counts added during M-step):
+      - transmat_diag_prior / offdiag_prior: stickiness on self-transitions.
+        A prior of 1 is equivalent to MLE; higher diagonal values encourage
+        states to persist (fewer spurious regime switches).
+      - startprob_prior: scalar pseudo-count on initial state distribution.
     Returns best model and all results.
     """
     results = {}
     for n in n_states_range:
         best_ll = -np.inf
         best_model = None
+
+        transmat_prior = _build_transmat_prior(n, transmat_diag_prior, transmat_offdiag_prior)
 
         # Multiple random restarts
         for seed in range(n_restarts):
@@ -24,6 +41,8 @@ def fit_gaussian_hmm(Z, n_states_range=range(2, 6), random_state=42, n_iter=200,
                     n_iter=n_iter,
                     random_state=random_state + seed,
                     tol=tolerance,
+                    transmat_prior=transmat_prior,
+                    startprob_prior=startprob_prior,
                 )
                 hmm.fit(Z.values)
                 ll = hmm.score(Z.values)
