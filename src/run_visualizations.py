@@ -290,19 +290,41 @@ def plot_minmax_heatmap(run_id, db_path=None, results_dir=None):
     plt.show()
 
 
-def plot_model_comparison(db_path=None):
+def plot_model_comparison(db_path=None, k=None, k_per_model=None):
     """Plot a grid comparing all key metrics across models."""
     print("Plotting model comparison across metrics...")
     
+    if db_path is None:
+        db_path = DB_PATH
+        
     try:
         from aggregate_eval import build_summary
-        df = build_summary(db_path=db_path, latest=True, include_extras=False, aggregate=False)
+        df = build_summary(db_path=db_path, all_runs=True, include_extras=False, aggregate=False)
     except ImportError:
         print("Could not import aggregate_eval. Make sure you are running from the project root.")
         return
         
     if df.empty:
         print("No evaluation data found in the database. Ensure runs have been evaluated.")
+        return
+
+    # Resolve run_ids to compare
+    if k_per_model is not None:
+        exemplars = select_exemplars(db_path=db_path, k=k_per_model)
+    elif k is not None:
+        exemplars = select_exemplars(db_path=db_path, k=k)
+    else:
+        exemplars = select_exemplars(db_path=db_path)
+
+    if not exemplars:
+        print("No exemplar runs found for the requested k filter.")
+        return
+
+    run_ids = {info['run_id'] for info in exemplars.values()}
+    df = df[df['run_id'].isin(run_ids)].copy()
+
+    if df.empty:
+        print("No summary rows matched exemplar run_ids.")
         return
         
     # Filter out models where all metrics are N/A or '-'
@@ -581,10 +603,25 @@ if __name__ == '__main__':
     parser.add_argument('--sc-hmm-k', type=int, default=3,
                         help="Number of regimes to fix when running the SC-HMM grid.")
 
+    parser.add_argument('--k', type=int, default=None,
+                    help="Restrict comparison to exemplar runs at this K.")
+    parser.add_argument('--k-per-model', type=str, default=None,
+                    help='Per-model K override, e.g. "PCA+GMM=3,GaussianHMM=5"')
+
     args = parser.parse_args()
 
+    if args.k is not None and args.k_per_model is not None:
+        parser.error("Use either --k or --k-per-model, not both.")
+
+    kpm = None
+    if args.k_per_model:
+        try:
+            kpm = _parse_k_per_model(args.k_per_model)
+        except ValueError as exc:
+            parser.error(str(exc))
+
     if args.compare:
-        plot_model_comparison()
+        plot_model_comparison(k=args.k, k_per_model=kpm)
 
     if args.trustworthiness_curves:
         plot_trustworthiness_curves()

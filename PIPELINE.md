@@ -5,7 +5,7 @@ this repository. Covers the CLI, the underlying Python entry points, the
 database tables each model populates, and the exemplar/aggregation tooling.
 
 See `README.md` for the research framing (model hierarchy, evaluation layers,
-ground-truth sources). This file is strictly about *how to run things*.
+ground-truth sources). This file is strictly about _how to run things_.
 
 ---
 
@@ -33,17 +33,17 @@ evaluation.
 Every model is driven by a YAML file in `configs/`. The model is selected by
 the top-level `model_name` field.
 
-| Config file           | `model_name`          |
-|-----------------------|-----------------------|
-| `baseline.yaml`       | `PCA+KMeans`          |
-| `gmm.yaml`            | `PCA+GMM`             |
-| `lda.yaml`            | `LDA+KMeans`          |
-| `qda.yaml`            | `QDA+KMeans`          |
-| `hmm.yaml`            | `GaussianHMM`         |
-| `kernel_pca.yaml`     | `KernelPCA+KMeans`    |
-| `spectral_hmm.yaml`   | `SC-HMM`              |
-| `mixture_vae.yaml`    | `MixtureVAE`          |
-| `umap_hdbscan.yaml`   | `UMAP+HDBSCAN` *(bonus, `enabled: false`)* |
+| Config file         | `model_name`                               |
+| ------------------- | ------------------------------------------ |
+| `baseline.yaml`     | `PCA+KMeans`                               |
+| `gmm.yaml`          | `PCA+GMM`                                  |
+| `lda.yaml`          | `LDA+KMeans`                               |
+| `qda.yaml`          | `QDA+KMeans`                               |
+| `hmm.yaml`          | `GaussianHMM`                              |
+| `kernel_pca.yaml`   | `KernelPCA+KMeans`                         |
+| `spectral_hmm.yaml` | `SC-HMM`                                   |
+| `mixture_vae.yaml`  | `MixtureVAE`                               |
+| `umap_hdbscan.yaml` | `UMAP+HDBSCAN` _(bonus, `enabled: false`)_ |
 
 Every run writes its artifacts under `results/run_<id>/` (the folder layout
 is keyed by `run_id`, not by model). DB bookkeeping — feature set hash,
@@ -69,6 +69,7 @@ Output:
 ```
 
 What happened:
+
 - `feature_set_id=1` — the hashed FRED-MD feature set (same across every run
   that uses this snapshot + preprocessing combination).
 - `model_config_id=17` — the hashed GMM hyperparameter block
@@ -77,7 +78,7 @@ What happened:
   `regime_sequences`, and `results/run_75/embedding.npz` on disk.
 
 The BIC-selected k (k=3 in the example) is the one persisted. The inner k
-sweep itself is *not* persisted as separate rows — use `--k-sweep` (§3.3)
+sweep itself is _not_ persisted as separate rows — use `--k-sweep` (§3.3)
 if you want one run per K.
 
 ### 3.2 Multi-seed sweep
@@ -146,9 +147,9 @@ python -m src.run_experiment --config configs/gmm.yaml
    `[2, 3, 4, 5, 6]` and selects the best by BIC.
 4. `DBUtils.save_gmm_result()` writes one row to `results_gmm`:
 
-   | run_id | k | log_likelihood | bic | aic | covariance_type | n_components | converged |
-   |--------|---|----------------|-----|-----|-----------------|--------------|-----------|
-   | 75     | 3 | -15234.1       | 30987.3 | 30812.4 | diag | 3 | 1 |
+   | run_id | k   | log_likelihood | bic     | aic     | covariance_type | n_components | converged |
+   | ------ | --- | -------------- | ------- | ------- | --------------- | ------------ | --------- |
+   | 75     | 3   | -15234.1       | 30987.3 | 30812.4 | diag            | 3            | 1         |
 
 5. `DBUtils.save_regime_sequences()` writes 771 rows (one per month) to
    `regime_sequences` with both the hard label and the 3-way probability
@@ -199,16 +200,16 @@ model) are simply skipped — their row is absent, and the aggregator renders
 A multi-seed / multi-K sweep populates dozens of runs per model. The
 exemplar is the single "winning" run per model, by the per-family rule:
 
-| Model family           | Winning metric        | Direction |
-|------------------------|------------------------|-----------|
-| `PCA+KMeans`           | `silhouette_score`     | max       |
-| `KernelPCA+KMeans`     | `silhouette_score`     | max       |
-| `LDA+KMeans`           | `silhouette_score`     | max       |
-| `QDA+KMeans`           | `silhouette_score`     | max       |
-| `SC-HMM`               | `silhouette_score`     | max       |
-| `PCA+GMM`              | `bic`                  | min       |
-| `GaussianHMM`          | `bic`                  | min       |
-| `MixtureVAE`           | `final_elbo`           | max       |
+| Model family       | Winning metric     | Direction |
+| ------------------ | ------------------ | --------- |
+| `PCA+KMeans`       | `silhouette_score` | max       |
+| `KernelPCA+KMeans` | `silhouette_score` | max       |
+| `LDA+KMeans`       | `silhouette_score` | max       |
+| `QDA+KMeans`       | `silhouette_score` | max       |
+| `SC-HMM`           | `silhouette_score` | max       |
+| `PCA+GMM`          | `bic`              | min       |
+| `GaussianHMM`      | `bic`              | min       |
+| `MixtureVAE`       | `final_elbo`       | max       |
 
 ```bash
 # Write results/exemplars.json for all models
@@ -332,13 +333,13 @@ For each model, a runnable Python script lives at
 preprocess → train → persist → evaluate → plot) without the CLI wrapper.
 A `run.sh` alongside it shows the pure-terminal equivalent.
 
-| Model              | Example folder                 |
-|--------------------|--------------------------------|
-| `PCA+KMeans`       | `examples/baseline/`           |
-| `PCA+GMM`          | `examples/gmm/`                |
-| `LDA+KMeans`       | `examples/lda/`                |
-| `QDA+KMeans`       | `examples/qda/`                |
-| `GaussianHMM`      | `examples/hmm/`                |
-| `KernelPCA+KMeans` | `examples/kernel_pca/`         |
-| `SC-HMM`           | `examples/spectral_hmm/`       |
-| `MixtureVAE`       | `examples/mixture_vae/`        |
+| Model              | Example folder           |
+| ------------------ | ------------------------ |
+| `PCA+KMeans`       | `examples/baseline/`     |
+| `PCA+GMM`          | `examples/gmm/`          |
+| `LDA+KMeans`       | `examples/lda/`          |
+| `QDA+KMeans`       | `examples/qda/`          |
+| `GaussianHMM`      | `examples/hmm/`          |
+| `KernelPCA+KMeans` | `examples/kernel_pca/`   |
+| `SC-HMM`           | `examples/spectral_hmm/` |
+| `MixtureVAE`       | `examples/mixture_vae/`  |
