@@ -9,7 +9,9 @@
       "Bash(python -m src.run_experiment --help)",
       "Bash(python -c ' *)",
       "Bash(python -m src.select_exemplar --no-write)",
-      "Bash(python -m src.run_visualizations --help)"
+      "Bash(python -m src.run_visualizations --help)",
+      "Bash(sqlite3 *)",
+      "Bash(python *)"
     ]
   }
 }
