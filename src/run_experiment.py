@@ -81,7 +81,9 @@ def _run_baseline(cfg, X_preprocessed):
     best, _ = baseline_pca_kmeans.fit_pca_kmeans(
         X_preprocessed,
         k_range=_pin_k(kcfg, 'k_range'),
-        random_state=kcfg['random_state'],
+        random_state=kcfg.get('random_state'),
+        n_init=kcfg.get('n_init', 20),
+        max_iter=kcfg.get('max_iter', 500),
     )
     return {
         'best': best,
@@ -97,10 +99,13 @@ def _run_pca_gmm(cfg, X_preprocessed):
     best, _ = pca_gmm.fit_pca_gmm(
         X_preprocessed,
         k_range=_pin_k(gcfg, 'k_range'),
-        random_state=gcfg['random_state'],
+        random_state=gcfg.get('random_state'),
         covariance_type=gcfg['covariance_type'],
-        n_init=gcfg['n_init'],
-        max_iter=gcfg['max_iter'],
+        n_init=gcfg.get('n_init', 20),
+        max_iter=gcfg.get('max_iter', 1500),
+        tol=float(gcfg.get('tol', 1e-3)),
+        reg_covar=float(gcfg.get('reg_covar', 1e-6)),
+        init_params=gcfg.get('init_params', 'kmeans'),
     )
     return {
         'best': best,
@@ -123,9 +128,9 @@ def _run_lda_kmeans(cfg, X_preprocessed, class_labels):
         X_preprocessed, class_labels,
         mode=mode,
         k_range=_pin_k(kcfg, 'k_range'),
-        n_init=kcfg['n_init'],
-        max_iter=kcfg['max_iter'],
-        random_state=kcfg['random_state'],
+        n_init=kcfg.get('n_init', 20),
+        max_iter=kcfg.get('max_iter', 500),
+        random_state=kcfg.get('random_state'),
         temporal_cv_split=temporal_cv_split,
     )
     return {
@@ -150,10 +155,11 @@ def _run_qda_kmeans(cfg, X_preprocessed, class_labels):
         X_preprocessed, class_labels,
         mode=mode,
         k_range=_pin_k(kcfg, 'k_range'),
-        n_init=kcfg['n_init'],
-        max_iter=kcfg['max_iter'],
-        random_state=kcfg['random_state'],
+        n_init=kcfg.get('n_init', 20),
+        max_iter=kcfg.get('max_iter', 500),
+        random_state=kcfg.get('random_state'),
         temporal_cv_split=temporal_cv_split,
+        reg_param=float(qcfg.get('reg_param', 0.1)),
     )
     return {
         'best': best,
@@ -191,14 +197,19 @@ def _run_gaussian_hmm(cfg, X_preprocessed):
 def _run_kernel_pca(cfg, X_preprocessed):
     kpcfg = cfg['kernel_pca']
     kcfg = cfg['kmeans']
+    ppcfg = cfg.get('post_process', {})
     best, _ = kernel_pca_kmeans.fit_kernel_pca_kmeans(
         X_preprocessed,
         n_components_list=kpcfg['n_components_list'],
         kernels=kpcfg['kernels'],
         k_range=_pin_k(kcfg, 'k_range'),
-        n_init=kcfg['n_init'],
-        max_iter=kcfg['max_iter'],
-        random_state=kpcfg['random_state'],
+        n_init=kcfg.get('n_init', 20),
+        max_iter=kcfg.get('max_iter', 500),
+        random_state=kpcfg.get('random_state'),
+        gamma_strategy=kpcfg.get('gamma_strategy', 'median'),
+        gamma_multipliers=kpcfg.get('gamma_multipliers', [1.0]),
+        poly_degree=int(kpcfg.get('poly_degree', 3)),
+        min_regime_duration=ppcfg.get('min_regime_duration'),
     )
     return {
         'best': best,
@@ -213,14 +224,20 @@ def _run_spectral_hmm(cfg, X_preprocessed):
     rcfg = cfg['rolling_features']
     scfg = cfg['similarity']
     pcfg = cfg['spectral']
+    ppcfg = cfg.get('post_process', {})
     best, _ = spectral_hmm.fit_spectral_hmm(
         X_preprocessed,
         window_sizes=tuple(rcfg['window_sizes']),
         stats=tuple(rcfg['stats']),
         pca_components=rcfg['pca_components'],
         local_scaling_k=scfg['local_scaling_k'],
+        temporal_weight_tau=scfg.get('temporal_weight_tau'),
+        laplacian_type=pcfg.get('laplacian_type', 'random_walk'),
+        n_eigenvectors=pcfg.get('n_eigenvectors'),
+        eigengap_threshold=float(pcfg.get('eigengap_threshold', 0.1)),
+        min_regime_duration=ppcfg.get('min_regime_duration'),
         k_range=_pin_k(pcfg, 'k_range'),
-        random_state=pcfg['random_state'],
+        random_state=pcfg.get('random_state'),
     )
     return {
         'best': best,
@@ -465,6 +482,9 @@ def run_experiment(config_path, db_path=None, results_dir=None, seed_override=No
     If `seed_override` is provided, every `random_state` in the config is
     replaced with that value before hashing/training. This lets callers do
     multi-seed sweeps without editing YAML files.
+
+    LDA/QDA configs may set `mode: both`, which fans out into one binary run
+    and one multiclass run; in that case a list of run_ids is returned.
     """
     if results_dir is None:
         results_dir = RESULTS_DIR
@@ -480,6 +500,26 @@ def run_experiment(config_path, db_path=None, results_dir=None, seed_override=No
         cfg = _override_random_state(cfg, seed_override)
     if k_override is not None:
         cfg = _override_k(cfg, k_override)
+
+    # Expand LDA/QDA `mode: both` into two runs (binary + multiclass). Each
+    # submode gets its own model_config_id (distinct hyperparameters_hash) and
+    # its own run_id + persisted results.
+    mode_section = cfg.get('lda') or cfg.get('qda')
+    if mode_section and str(mode_section.get('mode', '')).lower() == 'both':
+        run_ids = []
+        for submode in ('binary', 'multiclass'):
+            cfg_sub = copy.deepcopy(cfg)
+            sub_section = cfg_sub.get('lda') or cfg_sub.get('qda')
+            sub_section['mode'] = submode
+            run_ids.append(_execute_run(cfg_sub, db_path, results_dir))
+        return run_ids
+
+    return _execute_run(cfg, db_path, results_dir)
+
+
+def _execute_run(cfg, db_path, results_dir):
+    """Train, persist, and cache a single experiment from an already-resolved cfg."""
+    model_name = cfg['model_name']
 
     # -- Phase 1: transforms + feature-set hashing --
     transformed, tcodes_used = load_and_transform()
@@ -544,41 +584,46 @@ def main():
     parser.add_argument('--db', default=None, help="Optional SQLite path (defaults to ../runs.db).")
     parser.add_argument('--results-dir', default=None,
                         help="Optional results directory (defaults to ../results).")
-    parser.add_argument('--n-runs', type=int, default=1,
-                        help="Number of seeds to sweep. Seeds are base_seed..base_seed+n_runs-1.")
+    parser.add_argument('--n-runs', type=int, default=None,
+                        help="Number of seeds to sweep. Seeds are base_seed..base_seed+n_runs-1. "
+                             "If unset, falls back to the `n_runs` field in the config (or 1).")
     parser.add_argument('--base-seed', type=int, default=None,
                         help="First seed in the sweep. If unset, the config's random_state is used "
                              "for the first run and subsequent runs use base+1, base+2, ...")
     args = parser.parse_args()
 
-    if args.n_runs <= 1 and args.base_seed is None:
+    # If --n-runs isn't specified, look for an `n_runs` field anywhere in the
+    # config (each model section declares its own under kmeans/hmm/spectral/...).
+    cfg_probe = load_config(os.path.basename(args.config))
+    n_runs = args.n_runs if args.n_runs is not None else (_find_first(cfg_probe, 'n_runs') or 1)
+
+    if n_runs <= 1 and args.base_seed is None:
         run_experiment(args.config, db_path=args.db, results_dir=args.results_dir)
         return
 
     base = args.base_seed
     if base is None:
-        cfg_probe = load_config(os.path.basename(args.config))
-        base = _find_first_random_state(cfg_probe) or 42
+        base = _find_first(cfg_probe, 'random_state') or 42
 
-    for i in range(max(args.n_runs, 1)):
+    for i in range(max(n_runs, 1)):
         seed = base + i
-        print(f"\n--- seed {seed} ({i + 1}/{args.n_runs}) ---")
+        print(f"\n--- seed {seed} ({i + 1}/{n_runs}) ---")
         run_experiment(args.config, db_path=args.db,
                        results_dir=args.results_dir, seed_override=seed)
 
 
-def _find_first_random_state(cfg):
-    """Return the first `random_state` found in a nested config, or None."""
+def _find_first(cfg, key):
+    """Return the first value for `key` anywhere in a nested config, else None."""
     if isinstance(cfg, dict):
         for k, v in cfg.items():
-            if k == 'random_state':
+            if k == key:
                 return v
-            found = _find_first_random_state(v)
+            found = _find_first(v, key)
             if found is not None:
                 return found
     elif isinstance(cfg, list):
         for item in cfg:
-            found = _find_first_random_state(item)
+            found = _find_first(item, key)
             if found is not None:
                 return found
     return None

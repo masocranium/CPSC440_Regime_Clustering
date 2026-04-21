@@ -34,10 +34,14 @@ def _cluster_size_diagnostics(labels, k, stage=''):
 
 def fit_qda_kmeans(X, class_labels, mode='binary', k_range=None,
                    n_init=20, max_iter=500, random_state=42,
-                   temporal_cv_split='2000-01-01'):
+                   temporal_cv_split='2000-01-01', reg_param=0.1):
     """
-    Fits a QDA model using the provided class labels, and then applies K-Means 
+    Fits a QDA model using the provided class labels, and then applies K-Means
     clustering over the resulting posterior probabilities.
+
+    `reg_param` is forwarded to sklearn's QuadraticDiscriminantAnalysis: it
+    shrinks each per-class covariance toward the pooled estimate, stabilizing
+    the fit when a class (e.g. recession months) has few samples.
     """
     if mode == 'binary':
         k_range = [2]
@@ -46,8 +50,8 @@ def fit_qda_kmeans(X, class_labels, mode='binary', k_range=None,
     else:
         raise ValueError(f"mode must be 'binary' or 'multiclass', got {mode!r}")
 
-    # run QDA on the full dataset first to see the best possible (ceiling) performance 
-    qda = QuadraticDiscriminantAnalysis(store_covariance=True, reg_param=0.1)
+    # run QDA on the full dataset first to see the best possible (ceiling) performance
+    qda = QuadraticDiscriminantAnalysis(store_covariance=True, reg_param=reg_param)
     qda.fit(X.values, class_labels.values)
     
     # Since QDA doesn't give us a clean orthogonal projection like LDA, 
@@ -87,7 +91,7 @@ def fit_qda_kmeans(X, class_labels, mode='binary', k_range=None,
         train_mask = X.index < split_date
         test_mask = X.index >= split_date
 
-        qda_cv = QuadraticDiscriminantAnalysis(store_covariance=True, reg_param=0.1)
+        qda_cv = QuadraticDiscriminantAnalysis(store_covariance=True, reg_param=reg_param)
         qda_cv.fit(X.values[train_mask], class_labels.values[train_mask])
         
         Z_train = qda_cv.predict_proba(X.values[train_mask])

@@ -35,6 +35,8 @@ def _compute_rolling_features(X, window_sizes=(5, 13),
         'std': lambda r: r.std(),
         'skew': lambda r: r.skew(),
         'kurt': lambda r: r.kurt(),
+        # Range/mean ratio guards against divide-by-zero when a window is flat.
+        'min_max_ratio': lambda r: (r.max() - r.min()) / r.mean().abs().replace(0, np.nan),
     }
 
     parts = []
@@ -54,6 +56,33 @@ def _compute_rolling_features(X, window_sizes=(5, 13),
     result.fillna(0, inplace=True)
 
     return result
+
+
+def _merge_short_regimes(labels, min_duration):
+    """Absorb contiguous runs shorter than `min_duration` into the longer neighbor."""
+    labels = np.asarray(labels).copy()
+    if min_duration is None or min_duration <= 1 or len(labels) == 0:
+        return labels
+    changed = True
+    while changed:
+        changed = False
+        runs = []
+        start = 0
+        for i in range(1, len(labels)):
+            if labels[i] != labels[i - 1]:
+                runs.append((start, i - 1, labels[start]))
+                start = i
+        runs.append((start, len(labels) - 1, labels[start]))
+        for idx, (s, e, _) in enumerate(runs):
+            if (e - s + 1) < min_duration:
+                left_len = runs[idx - 1][1] - runs[idx - 1][0] + 1 if idx > 0 else -1
+                right_len = runs[idx + 1][1] - runs[idx + 1][0] + 1 if idx + 1 < len(runs) else -1
+                if left_len < 0 and right_len < 0:
+                    continue
+                labels[s:e + 1] = (runs[idx - 1][2] if left_len >= right_len else runs[idx + 1][2])
+                changed = True
+                break
+    return labels
 
 
 def _local_scaling_similarity(Z, local_scaling_k=7):
@@ -190,6 +219,11 @@ def _estimate_hmm_params(labels, X_aligned):
 
 def fit_spectral_hmm(X, window_sizes=(5, 13), stats=('mean', 'std', 'skew', 'kurt'),
                      pca_components=15, local_scaling_k=7,
+                     temporal_weight_tau=None,
+                     laplacian_type='random_walk',
+                     n_eigenvectors=None,
+                     eigengap_threshold=0.1,
+                     min_regime_duration=None,
                      k_range=range(2, 7), random_state=42,
                      n_init_kmeans=20, max_iter_kmeans=500):
     """Fit SC-HMM on scaled feature data.
@@ -240,15 +274,37 @@ def fit_spectral_hmm(X, window_sizes=(5, 13), stats=('mean', 'std', 'skew', 'kur
     Z_df = pd.DataFrame(Z, index=reduced_index,
                         columns=[f'SC_PC_{i+1}' for i in range(pca_components)])
 
-    # Step 4: Local-scaling similarity
+    # Step 4: Local-scaling similarity, optionally tempered by time proximity.
     W = _local_scaling_similarity(Z, local_scaling_k)
+    if temporal_weight_tau is not None and float(temporal_weight_tau) > 0:
+        # Gaussian decay on index distance (months). Large tau => weak decay.
+        t = np.arange(W.shape[0], dtype=float)
+        dt = t[:, None] - t[None, :]
+        T = np.exp(-(dt ** 2) / (2.0 * float(temporal_weight_tau) ** 2))
+        W = W * T
+        np.fill_diagonal(W, 0.0)
 
-    # Step 5: Eigendecomposition (compute once for max k)
+    # Step 5: Eigendecomposition. We compute enough eigenvectors to cover both
+    # the eigengap heuristic and the largest candidate K.
+    if laplacian_type != 'random_walk':
+        # Only the symmetric-normalized Laplacian (converted to random-walk) is
+        # implemented here. Accept the kwarg for config compatibility.
+        pass
     max_k = max(k_range)
-    all_eigenvalues, V_rw = _laplacian_eigenvectors(W, max_k)
+    eigen_cap = max(max_k, n_eigenvectors or 0, 10)
+    all_eigenvalues, V_rw = _laplacian_eigenvectors(W, eigen_cap)
+
+    # Optional eigengap heuristic: pick k where the gap in the first
+    # `eigen_cap` eigenvalues first exceeds `eigengap_threshold`.
+    eigengap_k = None
+    if n_eigenvectors is None:
+        gaps = np.diff(all_eigenvalues[:eigen_cap])
+        for i, g in enumerate(gaps[1:], start=2):  # skip trivial gap[0]
+            if g >= float(eigengap_threshold) and i in k_range:
+                eigengap_k = i
+                break
 
     # Step 6: K-Means on eigenvectors for each k, select by silhouette
-    # Align original features to reduced index for HMM param estimation
     X_aligned = X.loc[reduced_index]
 
     results = {}
@@ -259,9 +315,10 @@ def fit_spectral_hmm(X, window_sizes=(5, 13), stats=('mean', 'std', 'skew', 'kur
         km = KMeans(n_clusters=k, n_init=n_init_kmeans,
                     max_iter=max_iter_kmeans, random_state=random_state)
         labels = km.fit_predict(V_k_norm)
-        sil = silhouette_score(V_k_norm, labels)
+        if min_regime_duration:
+            labels = _merge_short_regimes(labels, int(min_regime_duration))
+        sil = silhouette_score(V_k_norm, labels) if len(np.unique(labels)) > 1 else -1.0
 
-        # Step 7: Empirical HMM parameters
         hmm_params = _estimate_hmm_params(labels, X_aligned)
 
         results[k] = {
@@ -279,7 +336,12 @@ def fit_spectral_hmm(X, window_sizes=(5, 13), stats=('mean', 'std', 'skew', 'kur
             'covars': hmm_params['covars'],
         }
 
-    best_k = max(results, key=lambda k: results[k]['silhouette'])
+    # Prefer the eigengap-selected k when it falls inside k_range; otherwise
+    # fall back to silhouette. This honors `n_eigenvectors: null` in configs.
+    if eigengap_k is not None and eigengap_k in results:
+        best_k = eigengap_k
+    else:
+        best_k = max(results, key=lambda k: results[k]['silhouette'])
     return results[best_k], results
 
 

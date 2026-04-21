@@ -7,8 +7,8 @@ preprocessing:
 kernel_pca:
   kernels: [rbf, poly]               # extendable: [rbf, poly, sigmoid]
   n_components_list: [5, 10, 15]
-  gamma_strategy: grid                  # null = median heuristic (1 / median pairwise sq-dist)
-  gamma_multipliers:[0.1, 0.25, 0.5, 1.0, 2.0, 4.0]  # scale median heuristic by these factors to get candidate gammas for RBF kernel. Only used if gamma_strategy=grid.
+  gamma_strategy: grid                  # 'median' = 1/median-sq-dist; 'grid' = median * gamma_multipliers
+  gamma_multipliers: [0.1, 0.25, 0.5, 1.0, 2.0, 4.0]  # scale median heuristic by these factors. Only used if gamma_strategy=grid.
   poly_degree: 2                      # only used if poly kernel is included
   random_state: 42
 

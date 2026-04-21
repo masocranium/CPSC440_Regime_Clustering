@@ -7,35 +7,45 @@ from copy import deepcopy
 
 
 def fit_pca_gmm(Z, k_range=range(2, 7), random_state=42,
-                covariance_type='full', n_init=5, max_iter=500):
+                covariance_type='full', n_init=5, max_iter=500,
+                tol=1e-3, reg_covar=1e-6, init_params='kmeans'):
     """
-    Fit GMM on PCA-reduced data. Select k by BIC.
-    Returns best model, all results.
-    """
-    results = {}
-    for k in k_range:
-        gmm = GaussianMixture(n_components=k, covariance_type=covariance_type,
-                              n_init=n_init, max_iter=max_iter,
-                              random_state=random_state)
-        gmm.fit(Z.values)
-        labels = gmm.predict(Z.values)
-        probs = gmm.predict_proba(Z.values)
-        sil = (silhouette_score(Z.values, labels)
-               if len(np.unique(labels)) > 1 else float('nan'))
-        results[k] = {
-            'model': gmm,
-            'labels': labels,
-            'probabilities': probs,
-            'silhouette': sil,
-            'bic': gmm.bic(Z.values),
-            'aic': gmm.aic(Z.values),
-            'log_likelihood': gmm.score(Z.values) * len(Z),
-            'converged': gmm.converged_,
-            'n_iter': gmm.n_iter_,
-        }
+    Fit GMM on PCA-reduced data. Select k (and covariance_type) by BIC.
 
-    best_k = min(results, key=lambda k: results[k]['bic'])
-    return results[best_k], results
+    `covariance_type` may be a string or a list; when a list is provided,
+    the search grid is the cross-product of covariance types and k_range.
+    `reg_covar` adds Tikhonov regularization to the covariance diagonals to
+    prevent singular matrices on low-variance PCs.
+    """
+    cov_types = _normalize_covariance_types(covariance_type)
+
+    results = {}
+    for cov_type in cov_types:
+        for k in k_range:
+            gmm = GaussianMixture(n_components=k, covariance_type=cov_type,
+                                  n_init=n_init, max_iter=max_iter,
+                                  tol=tol, reg_covar=reg_covar,
+                                  init_params=init_params,
+                                  random_state=random_state)
+            gmm.fit(Z.values)
+            labels = gmm.predict(Z.values)
+            probs = gmm.predict_proba(Z.values)
+            sil = (silhouette_score(Z.values, labels)
+                   if len(np.unique(labels)) > 1 else float('nan'))
+            results[(cov_type, k)] = {
+                'model': gmm,
+                'labels': labels,
+                'probabilities': probs,
+                'silhouette': sil,
+                'bic': gmm.bic(Z.values),
+                'aic': gmm.aic(Z.values),
+                'log_likelihood': gmm.score(Z.values) * len(Z),
+                'converged': gmm.converged_,
+                'n_iter': gmm.n_iter_,
+            }
+
+    best_key = min(results, key=lambda k: results[k]['bic'])
+    return results[best_key], results
 
 
 def get_regime_probabilities(model_result, Z):
