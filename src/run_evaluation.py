@@ -66,7 +66,7 @@ def _reconstruct_feature_space(run_meta):
     return transformed, X_ref
 
 
-# ---- Entry points ----
+# Entry points 
 
 def evaluate_run(run_id, db_path=None, results_dir=None):
     """Compute all eval layers for one run_id and persist to the DB."""

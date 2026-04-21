@@ -16,6 +16,7 @@ Usage:
 """
 import os
 import sys
+import json
 import sqlite3
 import argparse
 import numpy as np
@@ -345,78 +346,262 @@ def plot_model_comparison(db_path=None):
     plt.show()
 
 
-def _plot_run(run_id):
-    try:
-        plot_embedding(run_id)
-        plot_regime_timeline(run_id)
-        plot_regime_frequencies(run_id)
-        plot_time_series_clustering(run_id)
-        plot_minmax_heatmap(run_id)
-    except Exception as e:
-        print(f"Failed to plot run {run_id}: {e}")
+def _load_curve_from_extra(extra_json, kind):
+    """Pull the per-k curve out of a results_evaluation.metric_extra JSON blob.
 
-
-def _parse_k_per_model(spec):
-    """Parse '--k-per-model "PCA+GMM=3,GaussianHMM=5"' into a dict."""
-    if not spec:
+    The curve is stored as {str(k): value, ...} under the `curve` key;
+    a missing or malformed blob returns None so the caller can skip the run.
+    """
+    if not extra_json:
         return None
-    out = {}
-    for item in spec.split(','):
-        item = item.strip()
-        if not item:
+    try:
+        payload = json.loads(extra_json)
+    except (ValueError, TypeError):
+        return None
+    curve = payload.get('curve') if isinstance(payload, dict) else None
+    if not curve:
+        return None
+    try:
+        return {int(k): float(v) for k, v in curve.items()
+                if v is not None and not (isinstance(v, float) and np.isnan(v))}
+    except (TypeError, ValueError):
+        return None
+
+
+def plot_trustworthiness_curves(db_path=None, metric_name='trustworthiness',
+                                include_continuity=True):
+    """Plot T(k) (and optionally C(k)) vs k ∈ {5..50} for every model in the DB.
+
+    Reads the per-k curves stashed in `results_evaluation.metric_extra` by
+    manifold_metrics.compute_all, so no re-computation is needed. Each model's
+    latest run contributes one curve; if multi-seed runs exist, they're
+    averaged at each k (with a shaded ±1σ band).
+    """
+    print(f"Plotting {metric_name} curves across models...")
+    conn = get_db_connection(db_path)
+    query = """
+        SELECT mc.model_name, re.run_id, re.metric_extra
+        FROM results_evaluation re
+        JOIN runs r ON r.run_id = re.run_id
+        JOIN model_configs mc ON mc.model_config_id = r.model_config_id
+        WHERE re.metric_layer = 'manifold' AND re.metric_name = ?
+        ORDER BY mc.model_name, re.run_id
+    """
+    rows = conn.execute(query, (metric_name,)).fetchall()
+    conn.close()
+
+    # Group curves by model across seeds
+    curves_by_model = {}
+    for model_name, _run_id, extra_json in rows:
+        curve = _load_curve_from_extra(extra_json, metric_name)
+        if curve is None:
             continue
-        name, _, val = item.rpartition('=')
-        out[name.strip()] = int(val.strip())
-    return out
+        curves_by_model.setdefault(model_name, []).append(curve)
+
+    if not curves_by_model:
+        print(f"No {metric_name} curves found in results_evaluation.")
+        return
+
+    # Determine the shared k-axis (union of all ks seen)
+    all_ks = sorted({k for curves in curves_by_model.values()
+                     for c in curves for k in c.keys()})
+
+    fig, axes = plt.subplots(1, 2 if include_continuity else 1,
+                             figsize=(14 if include_continuity else 8, 5),
+                             squeeze=False)
+    ax = axes[0, 0]
+
+    colors = plt.cm.tab10(np.linspace(0, 1, len(curves_by_model)))
+    for color, (model_name, curves) in zip(colors, curves_by_model.items()):
+        matrix = np.full((len(curves), len(all_ks)), np.nan)
+        for i, curve in enumerate(curves):
+            for j, k in enumerate(all_ks):
+                if k in curve:
+                    matrix[i, j] = curve[k]
+        mean = np.nanmean(matrix, axis=0)
+        std = np.nanstd(matrix, axis=0)
+        ax.plot(all_ks, mean, '-o', label=f'{model_name} (N={len(curves)})',
+                color=color, linewidth=2, markersize=5)
+        if len(curves) > 1:
+            ax.fill_between(all_ks, mean - std, mean + std, alpha=0.15, color=color)
+
+    ax.set_xlabel('k (neighborhood size)')
+    ax.set_ylabel('Trustworthiness T(k)')
+    ax.set_title('Trustworthiness across neighborhood sizes')
+    ax.legend(loc='lower right', fontsize=9)
+    ax.grid(True, alpha=0.3)
+
+    if include_continuity:
+        ax2 = axes[0, 1]
+        conn = get_db_connection(db_path)
+        rows_c = conn.execute(query.replace(
+            "metric_name = ?", "metric_name = 'continuity'"), ()).fetchall()
+        conn.close()
+        cont_by_model = {}
+        for model_name, _run_id, extra_json in rows_c:
+            curve = _load_curve_from_extra(extra_json, 'continuity')
+            if curve is None:
+                continue
+            cont_by_model.setdefault(model_name, []).append(curve)
+
+        all_ks_c = sorted({k for curves in cont_by_model.values()
+                           for c in curves for k in c.keys()}) or all_ks
+        for color, (model_name, curves) in zip(colors, cont_by_model.items()):
+            matrix = np.full((len(curves), len(all_ks_c)), np.nan)
+            for i, curve in enumerate(curves):
+                for j, k in enumerate(all_ks_c):
+                    if k in curve:
+                        matrix[i, j] = curve[k]
+            mean = np.nanmean(matrix, axis=0)
+            std = np.nanstd(matrix, axis=0)
+            ax2.plot(all_ks_c, mean, '-o', label=f'{model_name} (N={len(curves)})',
+                     color=color, linewidth=2, markersize=5)
+            if len(curves) > 1:
+                ax2.fill_between(all_ks_c, mean - std, mean + std, alpha=0.15, color=color)
+        ax2.set_xlabel('k (neighborhood size)')
+        ax2.set_ylabel('Continuity C(k)')
+        ax2.set_title('Continuity across neighborhood sizes')
+        ax2.legend(loc='lower right', fontsize=9)
+        ax2.grid(True, alpha=0.3)
+
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_sc_hmm_diagnostic_grid(pca_dims=(5, 10, 15, 20),
+                                local_scaling_ks=(5, 7, 10, 15),
+                                window_sizes=(3, 5, 7, 13, 21),
+                                n_regimes=3, random_state=42):
+    """Sweep SC-HMM hyperparameters and plot silhouette/eigengap diagnostic grid.
+
+    Builds three panels:
+      1. Silhouette vs (pca_dim, local_scaling_k) at fixed k=n_regimes
+      2. Eigengap profile at each local_scaling_k choice (pca_dim=15)
+      3. Silhouette vs rolling-window length
+
+    This exists to answer the proposal's question: is the k=n_regimes choice
+    robust, or is the spectral gap so shallow that any parameter shift flips
+    the answer?
+    """
+    print("Computing SC-HMM diagnostic grid (this may take a minute)...")
+
+    # Lazy imports: SC-HMM only needed here, not at module load time.
+    from preprocessor import preprocess_data
+    from models.spectral_hmm import fit_spectral_hmm
+
+    transformed, _ = load_and_transform()
+    X_pre = preprocess_data(transformed, use_pca=False, winsor_sigma=5.0)
+
+    # --- Grid 1: silhouette over (pca_dim × local_scaling_k) at fixed windows
+    fixed_windows = (5, 13)
+    sil_grid = np.full((len(pca_dims), len(local_scaling_ks)), np.nan)
+    eigengap_by_lsk = {}
+    for i, pca_dim in enumerate(pca_dims):
+        for j, lsk in enumerate(local_scaling_ks):
+            try:
+                best, _ = fit_spectral_hmm(
+                    X_pre, window_sizes=fixed_windows,
+                    pca_components=pca_dim, local_scaling_k=lsk,
+                    k_range=[n_regimes], random_state=random_state)
+                sil_grid[i, j] = best['silhouette']
+                if pca_dim == 15:
+                    eigengap_by_lsk[lsk] = np.diff(best['eigenvalues'][:21])
+            except Exception as exc:
+                print(f"  ({pca_dim}, {lsk}) failed: {exc!r}")
+
+    # --- Grid 2: silhouette vs rolling-window length (single window each)
+    window_sil = {}
+    for w in window_sizes:
+        try:
+            best, _ = fit_spectral_hmm(
+                X_pre, window_sizes=(w,),
+                pca_components=15, local_scaling_k=7,
+                k_range=[n_regimes], random_state=random_state)
+            window_sil[w] = best['silhouette']
+        except Exception as exc:
+            print(f"  window={w} failed: {exc!r}")
+
+    # --- Plot
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+
+    # Panel 1: silhouette heatmap
+    ax = axes[0]
+    im = ax.imshow(sil_grid, aspect='auto', cmap='viridis', origin='lower')
+    ax.set_xticks(range(len(local_scaling_ks)))
+    ax.set_xticklabels(local_scaling_ks)
+    ax.set_yticks(range(len(pca_dims)))
+    ax.set_yticklabels(pca_dims)
+    ax.set_xlabel('local_scaling_k')
+    ax.set_ylabel('pca_components')
+    ax.set_title(f'Silhouette (k={n_regimes}) vs PCA dim × local scaling')
+    for i in range(len(pca_dims)):
+        for j in range(len(local_scaling_ks)):
+            v = sil_grid[i, j]
+            if not np.isnan(v):
+                ax.text(j, i, f'{v:.3f}', ha='center', va='center',
+                        color='white' if v < np.nanmedian(sil_grid) else 'black')
+    plt.colorbar(im, ax=ax, label='Silhouette')
+
+    # Panel 2: eigengap profile by local_scaling_k
+    ax = axes[1]
+    for lsk, gaps in eigengap_by_lsk.items():
+        ax.plot(np.arange(1, len(gaps) + 1), gaps, '-o',
+                label=f'local_scaling_k={lsk}', linewidth=2, markersize=4)
+    ax.set_xlabel('Eigenvalue index')
+    ax.set_ylabel('Eigengap λ_{i+1} − λ_i')
+    ax.set_title('Eigengap profile (pca_dim=15)')
+    ax.axvline(n_regimes - 1, color='red', linestyle='--', alpha=0.5,
+               label=f'k={n_regimes} boundary')
+    ax.legend(fontsize=8)
+    ax.grid(True, alpha=0.3)
+
+    # Panel 3: silhouette vs rolling window
+    ax = axes[2]
+    if window_sil:
+        ws = sorted(window_sil)
+        ax.plot(ws, [window_sil[w] for w in ws], '-o',
+                linewidth=2, markersize=6, color='tab:orange')
+        ax.set_xlabel('Rolling window length (months)')
+        ax.set_ylabel('Silhouette')
+        ax.set_title(f'Silhouette vs rolling window (k={n_regimes})')
+        ax.grid(True, alpha=0.3)
+
+    plt.tight_layout()
+    plt.show()
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="Visualize Regime Clustering Experiments")
     parser.add_argument('--run-id', type=int, help="Plot embedding and timeline for a specific run ID")
-    parser.add_argument('--compare', action='store_true',
-                        help="Plot evaluation metrics comparison across all models (uses exemplar runs)")
-    parser.add_argument('--exemplar', default=None,
-                        help="Plot the exemplar run for this model_name (e.g. MixtureVAE)")
-    parser.add_argument('--all-exemplars', action='store_true',
-                        help="Plot every exemplar run — one model at a time")
-    parser.add_argument('--k', type=int, default=None,
-                        help="Pin every model's exemplar to runs at this K.")
-    parser.add_argument('--k-per-model', default=None,
-                        help='Per-model K pins, e.g. "PCA+GMM=3,GaussianHMM=5". '
-                             'Overrides --k for named models.')
+    parser.add_argument('--compare', action='store_true', help="Plot evaluation metrics comparison across all models")
+    parser.add_argument('--trustworthiness-curves', action='store_true',
+                        help="Plot T(k) and C(k) curves across models.")
+    parser.add_argument('--sc-hmm-grid', action='store_true',
+                        help="Sweep SC-HMM hyperparameters and plot diagnostic grid.")
+    parser.add_argument('--sc-hmm-k', type=int, default=3,
+                        help="Number of regimes to fix when running the SC-HMM grid.")
 
     args = parser.parse_args()
 
-    # Per-model spec wins if both are given; falls back to the scalar --k.
-    k_filter = _parse_k_per_model(args.k_per_model) or args.k
-
     if args.compare:
-        plot_model_comparison(k=k_filter)
+        plot_model_comparison()
 
-    if args.exemplar is not None:
-        picks = select_exemplars(only_model=args.exemplar, k=k_filter)
-        if args.exemplar not in picks:
-            print(f"No exemplar found for model {args.exemplar!r}"
-                  + (f" at k={k_filter}" if k_filter is not None else "")
-                  + f". Check spelling; known models: {list(picks.keys())}")
-        else:
-            info = picks[args.exemplar]
-            print(f"[exemplar] {args.exemplar} -> run_id={info['run_id']} "
-                  f"(k={info.get('k')}, {info['metric']}={info['value']:.6g})")
-            _plot_run(info['run_id'])
+    if args.trustworthiness_curves:
+        plot_trustworthiness_curves()
 
-    if args.all_exemplars:
-        picks = select_exemplars(k=k_filter)
-        if not picks:
-            print("No exemplars available.")
-        else:
-            for name, info in picks.items():
-                print(f"\n=== {name} (run_id={info['run_id']}, "
-                      f"k={info.get('k')}, {info['metric']}={info['value']:.6g}) ===")
-                _plot_run(info['run_id'])
+    if args.sc_hmm_grid:
+        plot_sc_hmm_diagnostic_grid(n_regimes=args.sc_hmm_k)
 
     if args.run_id is not None:
-        _plot_run(args.run_id)
-            
-    if not args.compare and args.run_id is None:
+        try:
+            plot_embedding(args.run_id)
+            plot_regime_timeline(args.run_id)
+            plot_regime_frequencies(args.run_id)
+            plot_time_series_clustering(args.run_id)
+            plot_minmax_heatmap(args.run_id)
+        except Exception as e:
+            print(f"Failed to plot run {args.run_id}: {e}")
+
+    if not any([args.compare, args.trustworthiness_curves,
+                args.sc_hmm_grid, args.run_id is not None]):
         parser.print_help()

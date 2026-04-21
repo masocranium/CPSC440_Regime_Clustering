@@ -5,6 +5,7 @@ Usage
     python -m src.run_all
     python -m src.run_all --skip-eval
     python -m src.run_all --only baseline.yaml,hmm.yaml
+    python -m src.run_all --n-seeds 10           # repeat each config across seeds
 """
 import os
 import sys
