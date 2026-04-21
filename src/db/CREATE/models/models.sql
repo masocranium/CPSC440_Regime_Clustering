@@ -143,3 +143,14 @@ CREATE TABLE IF NOT EXISTS regime_sequences (
 
 CREATE INDEX IF NOT EXISTS idx_regime_sequences_run_date
     ON regime_sequences (run_id, date);
+
+CREATE TABLE IF NOT EXISTS results_qda (
+    run_id INTEGER PRIMARY KEY,
+    mode TEXT,
+    n_features INTEGER,
+    silhouette_score REAL,
+    best_k INTEGER,
+    cv_best_k_train INTEGER,
+    cv_train_silhouette REAL,
+    FOREIGN KEY (run_id) REFERENCES runs (run_id)
+);
