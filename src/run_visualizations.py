@@ -289,98 +289,58 @@ def plot_minmax_heatmap(run_id, db_path=None, results_dir=None):
     plt.show()
 
 
-def plot_model_comparison(db_path=None, k=None):
-    """Plot a 2x2 grid comparing ARI, Trustworthiness, Silhouette, and QPS across models.
-
-    `k` is forwarded to select_exemplars — scalar int pins every model at that K,
-    a dict (e.g. {'PCA+GMM': 3, 'GaussianHMM': 5}) pins per model.
-    """
+def plot_model_comparison(db_path=None):
+    """Plot a grid comparing all key metrics across models."""
     print("Plotting model comparison across metrics...")
-    conn = get_db_connection(db_path)
     
-    query = """
-    SELECT 
-        m.model_name,
-        r.run_id,
-        e_ari.metric_value as nber_ari,
-        e_trust.metric_value as trustworthiness,
-        e_sil.metric_value as silhouette,
-        e_qps.metric_value as qps
-    FROM runs r
-    JOIN model_configs m ON r.model_config_id = m.model_config_id
-    LEFT JOIN results_evaluation e_ari 
-        ON r.run_id = e_ari.run_id AND e_ari.metric_name = 'ari_nber' AND e_ari.metric_layer = 'cluster'
-    LEFT JOIN results_evaluation e_trust 
-        ON r.run_id = e_trust.run_id AND e_trust.metric_name = 'trustworthiness' AND e_trust.metric_layer = 'manifold'
-    LEFT JOIN results_evaluation e_sil
-        ON r.run_id = e_sil.run_id AND e_sil.metric_name = 'silhouette' AND e_sil.metric_layer = 'cluster'
-    LEFT JOIN results_evaluation e_qps
-        ON r.run_id = e_qps.run_id AND e_qps.metric_name = 'qps_nber' AND e_qps.metric_layer = 'econ'
-    """
-    
-    df = pd.read_sql_query(query, conn)
-    conn.close()
-
-    if df.empty or df['nber_ari'].isna().all():
+    try:
+        from aggregate_eval import build_summary
+        df = build_summary(db_path=db_path, all_runs=False, include_extras=False)
+    except ImportError:
+        print("Could not import aggregate_eval. Make sure you are running from the project root.")
+        return
+        
+    if df.empty:
         print("No evaluation data found in the database. Ensure runs have been evaluated.")
         return
-
-    # Pick one exemplar run_id per model using the agreed selection rules
-    # (silhouette for KMeans-family, BIC for GMM/HMM, ELBO for VAE). This
-    # replaces the old "latest run" heuristic, which was wrong in multi-seed
-    # world — a later seed is not the same as a better seed.
-    exemplars = select_exemplars(db_path=db_path or DB_PATH, k=k)
-    exemplar_run_ids = {name: info['run_id'] for name, info in exemplars.items()}
-    if exemplar_run_ids:
-        latest_runs = df[df['run_id'].isin(exemplar_run_ids.values())].copy()
-        # If a model has an exemplar but no evaluation row yet, fall back to
-        # whatever the DB has so the plot is not silently missing a model.
-        missing = set(exemplar_run_ids.values()) - set(latest_runs['run_id'])
-        if missing:
-            print(f"[compare] warning: exemplars {sorted(missing)} have no "
-                  f"evaluation rows — plotting the most recent run for those models instead.")
-            fallback = (df[~df['model_name'].isin(latest_runs['model_name'])]
-                        .sort_values('run_id', ascending=False)
-                        .drop_duplicates(subset=['model_name']))
-            latest_runs = pd.concat([latest_runs, fallback], ignore_index=True)
-    else:
-        # No exemplars (e.g. brand new DB) — preserve the old behavior.
-        latest_runs = df.sort_values('run_id', ascending=False).drop_duplicates(subset=['model_name'])
+        
+    # Filter out models where all metrics are N/A or '-'
+    df = df.replace(['N/A', '—', 'None', ''], np.nan)
     
-    fig, axes = plt.subplots(2, 2, figsize=(18, 12))
+    # We will plot 6 key metrics: 'ARI vs NBER', 'T(k)', 'Silhouette', 'QPS', 'Concordance', 'TP F1'
+    metrics_to_plot = [
+        ('ARI vs NBER', 'Clustering Validity: NBER Concordance (ARI)', 'Adjusted Rand Index (Higher is better)', True),
+        ('T(k)', 'Manifold Quality: Trustworthiness', 'Trustworthiness (Higher is better)', True),
+        ('Silhouette', 'Internal Cluster Validity: Silhouette Score', 'Silhouette Coefficient (Higher is better)', True),
+        ('QPS', 'Econometric Error vs NBER: QPS Score', 'Quadratic Probability Score (Lower is better)', False),
+        ('Concordance', 'Econometric Concordance vs NBER', 'Concordance Index (Higher is better)', True),
+        ('TP F1', 'Turning Point F1 (w=3)', 'F1 Score (Higher is better)', True)
+    ]
     
-    # 1. ARI against NBER
-    df_ari = latest_runs.dropna(subset=['nber_ari']).sort_values('nber_ari', ascending=False)
-    sns.barplot(x='nber_ari', y='model_name', data=df_ari, ax=axes[0, 0], palette='viridis')
-    axes[0, 0].set_title('Clustering Validity: NBER Concordance (ARI)')
-    axes[0, 0].set_xlabel('Adjusted Rand Index (ARI - Higher is better)')
-    axes[0, 0].set_ylabel('')
+    fig, axes = plt.subplots(3, 2, figsize=(18, 16))
+    axes = axes.flatten()
     
-    # 2. Trustworthiness T(15)
-    df_trust = latest_runs.dropna(subset=['trustworthiness']).sort_values('trustworthiness', ascending=False)
-    if not df_trust.empty:
-        sns.barplot(x='trustworthiness', y='model_name', data=df_trust, ax=axes[0, 1], palette='magma')
-        axes[0, 1].set_title('Manifold Quality: Trustworthiness (k=15)')
-        axes[0, 1].set_xlabel('Trustworthiness (Higher is better)')
-        axes[0, 1].set_ylabel('')
-        axes[0, 1].set_xlim(0, 1.05)
-
-    # 3. Silhouette Score
-    df_sil = latest_runs.dropna(subset=['silhouette']).sort_values('silhouette', ascending=False)
-    if not df_sil.empty:
-        sns.barplot(x='silhouette', y='model_name', data=df_sil, ax=axes[1, 0], palette='coolwarm')
-        axes[1, 0].set_title('Internal Cluster Validity: Silhouette Score')
-        axes[1, 0].set_xlabel('Silhouette Coefficient (Higher is better)')
-        axes[1, 0].set_ylabel('')
-
-    # 4. QPS Score
-    df_qps = latest_runs.dropna(subset=['qps']).sort_values('qps', ascending=True)
-    if not df_qps.empty:
-        sns.barplot(x='qps', y='model_name', data=df_qps, ax=axes[1, 1], palette='crest')
-        axes[1, 1].set_title('Econometric Error vs NBER: QPS Score')
-        axes[1, 1].set_xlabel('Quadratic Probability Score (Lower is better)')
-        axes[1, 1].set_ylabel('')
-
+    for i, (metric, title, xlabel, ascending_is_better) in enumerate(metrics_to_plot):
+        if metric not in df.columns:
+            axes[i].set_visible(False)
+            continue
+            
+        plot_df = df.dropna(subset=[metric]).copy()
+        if plot_df.empty:
+            axes[i].set_visible(False)
+            continue
+            
+        plot_df[metric] = pd.to_numeric(plot_df[metric])
+        plot_df = plot_df.sort_values(metric, ascending=not ascending_is_better)
+        
+        sns.barplot(x=metric, y='Model', data=plot_df, ax=axes[i], palette='viridis')
+        axes[i].set_title(title)
+        axes[i].set_xlabel(xlabel)
+        axes[i].set_ylabel('')
+        
+        # Add labels to bars
+        for container in axes[i].containers:
+            axes[i].bar_label(container, fmt='%.3f', padding=3)
     plt.tight_layout()
     plt.show()
 
