@@ -15,7 +15,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config_loader import load_config
-from run_experiment import run_experiment, _find_first_random_state
+from run_experiment import run_experiment
 from run_evaluation import evaluate_run
 
 
