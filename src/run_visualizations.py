@@ -296,7 +296,7 @@ def plot_model_comparison(db_path=None):
     
     try:
         from aggregate_eval import build_summary
-        df = build_summary(db_path=db_path, all_runs=False, include_extras=False)
+        df = build_summary(db_path=db_path, latest=True, include_extras=False, aggregate=False)
     except ImportError:
         print("Could not import aggregate_eval. Make sure you are running from the project root.")
         return
@@ -426,8 +426,8 @@ def plot_trustworthiness_curves(db_path=None, metric_name='trustworthiness',
             ax.fill_between(all_ks, mean - std, mean + std, alpha=0.15, color=color)
 
     ax.set_xlabel('k (neighborhood size)')
-    ax.set_ylabel('Trustworthiness T(k)')
-    ax.set_title('Trustworthiness across neighborhood sizes')
+    ax.set_ylabel(metric_name.replace('_', ' ').title())
+    ax.set_title(f'{metric_name.replace("_", " ").title()} across neighborhood sizes')
     ax.legend(loc='lower right', fontsize=9)
     ax.grid(True, alpha=0.3)
 
