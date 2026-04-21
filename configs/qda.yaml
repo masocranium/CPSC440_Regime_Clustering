@@ -9,13 +9,17 @@ preprocessing:
 
 qda:
   mode: 'binary'  # or 'multiclass'
+  reg_param: 1e-4  # regularization added to diagonal of covariance matrices to prevent singularity (Tikhonov regularization)
 
 kmeans:
   k_range: [3, 4, 5, 6]
-  n_init: 20
+  n_init: 30
   max_iter: 1500
-  random_state: 42
+  random_state: null
+  n_runs: 10
 
 temporal_cv:
   enabled: true
   split_date: "2000-01-01"
+
+selection: silhouette

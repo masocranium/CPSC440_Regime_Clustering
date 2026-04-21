@@ -7,8 +7,9 @@ preprocessing:
 
 kmeans:
   k_range: [2, 3, 4, 5, 6]    # try each, pick best by silhouette
-  n_init: 20                   # re-runs with different seeds
+  n_init: 30                # re-runs with different seeds
   max_iter: 500
-  random_state: 42
+  random_state: null
+  n_runs: 10
 
 selection: silhouette          # elbow + silhouette per README section 3.2

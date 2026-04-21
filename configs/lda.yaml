@@ -11,9 +11,10 @@ lda:
 
 kmeans:
   k_range: [3, 4, 5, 6]         # only used in multiclass mode; binary forces k=2
-  n_init: 20
+  n_init: 30
   max_iter: 500
-  random_state: 42
+  random_state: null
+  n_runs: 10
 
 temporal_cv:
   enabled: true
