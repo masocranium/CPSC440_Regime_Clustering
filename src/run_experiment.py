@@ -37,6 +37,7 @@ from models import (
     ae_hmm,
     vae_gmm,
     vae_hmm,
+    fa_hmm,
 )
 
 
@@ -416,6 +417,34 @@ def _run_vae_hmm(cfg, X_preprocessed):
     }
 
 
+def _run_fa_hmm(cfg, X_preprocessed):
+    fcfg = cfg['factor_analysis']
+    hcfg = cfg['hmm']
+    best, _ = fa_hmm.fit_fa_hmm(
+        X_preprocessed,
+        latent_dim=int(fcfg['latent_dim']),
+        fa_max_iter=int(fcfg.get('max_iter', 1000)),
+        fa_tolerance=float(fcfg.get('tolerance', 1e-2)),
+        fa_random_state=fcfg.get('random_state'),
+        n_states_range=_pin_k(hcfg, 'n_states_range'),
+        covariance_type=hcfg['covariance_type'],
+        n_iter=hcfg['n_iter'],
+        tolerance=float(hcfg['tolerance']),
+        n_restarts=hcfg['n_restarts'],
+        hmm_random_state=hcfg.get('random_state'),
+        transmat_diag_prior=float(hcfg.get('transmat_diag_prior', 50.0)),
+        transmat_offdiag_prior=float(hcfg.get('transmat_offdiag_prior', 1.0)),
+        startprob_prior=float(hcfg.get('startprob_prior', 1.0)),
+    )
+    return {
+        'best': best,
+        'dates': best['Z'].index,
+        'labels': best['labels'],
+        'Z': best['Z'],
+        'probs': best['probabilities'],
+    }
+
+
 def _run_mixture_vae(cfg, X_preprocessed):
     acfg = cfg['architecture']
     tcfg = cfg['training']
@@ -458,6 +487,7 @@ MODEL_DISPATCH = {
     'AE+HMM': _run_ae_hmm,
     'VAE+GMM': _run_vae_gmm,
     'VAE+HMM': _run_vae_hmm,
+    'FA+HMM': _run_fa_hmm,
 }
 
 
@@ -595,7 +625,7 @@ def _persist_model_result(run_id, model_name, results, db_path):
             k=best['model'].n_components,
             db_path=db_path,
         )
-    elif model_name in ('AE+HMM', 'VAE+HMM'):
+    elif model_name in ('AE+HMM', 'VAE+HMM', 'FA+HMM'):
         DBUtils.save_gaussian_hmm_result(
             run_id,
             model=best['model'],
