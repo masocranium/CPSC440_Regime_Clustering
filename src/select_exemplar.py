@@ -35,14 +35,19 @@ DEFAULT_OUT = os.path.join(RESULTS_DIR, 'exemplars.json')
 # KMeans-family models rank by silhouette; density models by their natural
 # likelihood (BIC for GMM/HMM, final ELBO for the VAE).
 SELECTION_RULES = {
-    'PCA+KMeans':        ('results_kmeans',        'silhouette_score', 'max'),
-    'KernelPCA+KMeans':  ('results_kmeans',        'silhouette_score', 'max'),
-    'LDA+KMeans':        ('results_lda',           'silhouette_score', 'max'),
-    'QDA+KMeans':        ('results_qda',           'silhouette_score', 'max'),
-    'SC-HMM':            ('results_spectral_hmm',  'silhouette_score', 'max'),
-    'PCA+GMM':           ('results_gmm',           'bic',              'min'),
-    'GaussianHMM':       ('results_gaussian_hmm',  'bic',              'min'),
-    'MixtureVAE':        ('results_mixture_vae',   'final_elbo',       'max'),
+    'PCA+KMeans':          ('results_kmeans',        'silhouette_score', 'max'),
+    'KernelPCA+KMeans':    ('results_kmeans',        'silhouette_score', 'max'),
+    'DiffusionMap+KMeans': ('results_kmeans',        'silhouette_score', 'max'),
+    'LDA+KMeans':          ('results_lda',           'silhouette_score', 'max'),
+    'QDA+KMeans':          ('results_qda',           'silhouette_score', 'max'),
+    'SC-HMM':              ('results_spectral_hmm',  'silhouette_score', 'max'),
+    'PCA+GMM':             ('results_gmm',           'bic',              'min'),
+    'AE+GMM':              ('results_gmm',           'bic',              'min'),
+    'VAE+GMM':             ('results_gmm',           'bic',              'min'),
+    'GaussianHMM':         ('results_gaussian_hmm',  'bic',              'min'),
+    'AE+HMM':              ('results_gaussian_hmm',  'bic',              'min'),
+    'VAE+HMM':             ('results_gaussian_hmm',  'bic',              'min'),
+    'MixtureVAE':          ('results_mixture_vae',   'final_elbo',       'max'),
 }
 
 

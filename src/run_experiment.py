@@ -32,6 +32,11 @@ from models import (
     kernel_pca_kmeans,
     spectral_hmm,
     mixture_vae,
+    diffusion_map_kmeans,
+    ae_gmm,
+    ae_hmm,
+    vae_gmm,
+    vae_hmm,
 )
 
 
@@ -248,6 +253,169 @@ def _run_spectral_hmm(cfg, X_preprocessed):
     }
 
 
+def _run_diffusion_map(cfg, X_preprocessed):
+    dcfg = cfg['diffusion_map']
+    kcfg = cfg['kmeans']
+    ppcfg = cfg.get('post_process', {})
+    best, _ = diffusion_map_kmeans.fit_diffusion_map_kmeans(
+        X_preprocessed,
+        n_components_list=dcfg['n_components_list'],
+        alpha=float(dcfg.get('alpha', 1.0)),
+        t=int(dcfg.get('t', 1)),
+        epsilon=dcfg.get('epsilon'),
+        k_range=_pin_k(kcfg, 'k_range'),
+        n_init=kcfg.get('n_init', 20),
+        max_iter=kcfg.get('max_iter', 500),
+        random_state=kcfg.get('random_state') or dcfg.get('random_state'),
+        min_regime_duration=ppcfg.get('min_regime_duration'),
+    )
+    return {
+        'best': best,
+        'dates': best['Z'].index,
+        'labels': best['labels'],
+        'Z': best['Z'],
+        'probs': None,
+    }
+
+
+def _run_ae_gmm(cfg, X_preprocessed):
+    acfg = cfg['autoencoder']
+    tcfg = cfg['training']
+    gcfg = cfg['gmm']
+    best, _ = ae_gmm.fit_ae_gmm(
+        X_preprocessed,
+        latent_dim=acfg['latent_dim'],
+        hidden_dims=tuple(acfg['hidden_dims']),
+        n_epochs=tcfg['n_epochs'],
+        lr=float(tcfg['learning_rate']),
+        batch_size=tcfg['batch_size'],
+        weight_decay=float(tcfg.get('weight_decay', 0.0)),
+        temporal_lambda=float(tcfg.get('temporal_lambda', 0.0)),
+        grad_clip_norm=float(tcfg.get('grad_clip_norm', 5.0)),
+        ae_random_state=tcfg.get('random_state'),
+        k_range=_pin_k(gcfg, 'k_range'),
+        gmm_random_state=gcfg.get('random_state'),
+        covariance_type=gcfg['covariance_type'],
+        n_init=gcfg.get('n_init', 20),
+        max_iter=gcfg.get('max_iter', 1500),
+        tol=float(gcfg.get('tol', 1e-3)),
+        reg_covar=float(gcfg.get('reg_covar', 1e-6)),
+        init_params=gcfg.get('init_params', 'kmeans'),
+    )
+    return {
+        'best': best,
+        'dates': best['Z'].index,
+        'labels': best['labels'],
+        'Z': best['Z'],
+        'probs': best['probabilities'],
+    }
+
+
+def _run_ae_hmm(cfg, X_preprocessed):
+    acfg = cfg['autoencoder']
+    tcfg = cfg['training']
+    hcfg = cfg['hmm']
+    best, _ = ae_hmm.fit_ae_hmm(
+        X_preprocessed,
+        latent_dim=acfg['latent_dim'],
+        hidden_dims=tuple(acfg['hidden_dims']),
+        n_epochs=tcfg['n_epochs'],
+        lr=float(tcfg['learning_rate']),
+        batch_size=tcfg['batch_size'],
+        weight_decay=float(tcfg.get('weight_decay', 0.0)),
+        temporal_lambda=float(tcfg.get('temporal_lambda', 0.0)),
+        grad_clip_norm=float(tcfg.get('grad_clip_norm', 5.0)),
+        ae_random_state=tcfg.get('random_state'),
+        n_states_range=_pin_k(hcfg, 'n_states_range'),
+        covariance_type=hcfg['covariance_type'],
+        n_iter=hcfg['n_iter'],
+        tolerance=float(hcfg['tolerance']),
+        n_restarts=hcfg['n_restarts'],
+        hmm_random_state=hcfg.get('random_state'),
+        transmat_diag_prior=float(hcfg.get('transmat_diag_prior', 50.0)),
+        transmat_offdiag_prior=float(hcfg.get('transmat_offdiag_prior', 1.0)),
+        startprob_prior=float(hcfg.get('startprob_prior', 1.0)),
+    )
+    return {
+        'best': best,
+        'dates': best['Z'].index,
+        'labels': best['labels'],
+        'Z': best['Z'],
+        'probs': best['probabilities'],
+    }
+
+
+def _run_vae_gmm(cfg, X_preprocessed):
+    vcfg = cfg['vae']
+    tcfg = cfg['training']
+    gcfg = cfg['gmm']
+    best, _ = vae_gmm.fit_vae_gmm(
+        X_preprocessed,
+        latent_dim=vcfg['latent_dim'],
+        hidden_dims=tuple(vcfg['hidden_dims']),
+        n_epochs=tcfg['n_epochs'],
+        lr=float(tcfg['learning_rate']),
+        batch_size=tcfg['batch_size'],
+        weight_decay=float(tcfg.get('weight_decay', 0.0)),
+        beta_max=float(tcfg.get('beta_max', 1.0)),
+        beta_warmup_epochs=int(tcfg.get('beta_warmup_epochs', 50)),
+        temporal_lambda=float(tcfg.get('temporal_lambda', 0.0)),
+        grad_clip_norm=float(tcfg.get('grad_clip_norm', 5.0)),
+        vae_random_state=tcfg.get('random_state'),
+        k_range=_pin_k(gcfg, 'k_range'),
+        gmm_random_state=gcfg.get('random_state'),
+        covariance_type=gcfg['covariance_type'],
+        n_init=gcfg.get('n_init', 20),
+        max_iter=gcfg.get('max_iter', 1500),
+        tol=float(gcfg.get('tol', 1e-3)),
+        reg_covar=float(gcfg.get('reg_covar', 1e-6)),
+        init_params=gcfg.get('init_params', 'kmeans'),
+    )
+    return {
+        'best': best,
+        'dates': best['Z'].index,
+        'labels': best['labels'],
+        'Z': best['Z'],
+        'probs': best['probabilities'],
+    }
+
+
+def _run_vae_hmm(cfg, X_preprocessed):
+    vcfg = cfg['vae']
+    tcfg = cfg['training']
+    hcfg = cfg['hmm']
+    best, _ = vae_hmm.fit_vae_hmm(
+        X_preprocessed,
+        latent_dim=vcfg['latent_dim'],
+        hidden_dims=tuple(vcfg['hidden_dims']),
+        n_epochs=tcfg['n_epochs'],
+        lr=float(tcfg['learning_rate']),
+        batch_size=tcfg['batch_size'],
+        weight_decay=float(tcfg.get('weight_decay', 0.0)),
+        beta_max=float(tcfg.get('beta_max', 1.0)),
+        beta_warmup_epochs=int(tcfg.get('beta_warmup_epochs', 50)),
+        temporal_lambda=float(tcfg.get('temporal_lambda', 0.0)),
+        grad_clip_norm=float(tcfg.get('grad_clip_norm', 5.0)),
+        vae_random_state=tcfg.get('random_state'),
+        n_states_range=_pin_k(hcfg, 'n_states_range'),
+        covariance_type=hcfg['covariance_type'],
+        n_iter=hcfg['n_iter'],
+        tolerance=float(hcfg['tolerance']),
+        n_restarts=hcfg['n_restarts'],
+        hmm_random_state=hcfg.get('random_state'),
+        transmat_diag_prior=float(hcfg.get('transmat_diag_prior', 50.0)),
+        transmat_offdiag_prior=float(hcfg.get('transmat_offdiag_prior', 1.0)),
+        startprob_prior=float(hcfg.get('startprob_prior', 1.0)),
+    )
+    return {
+        'best': best,
+        'dates': best['Z'].index,
+        'labels': best['labels'],
+        'Z': best['Z'],
+        'probs': best['probabilities'],
+    }
+
+
 def _run_mixture_vae(cfg, X_preprocessed):
     acfg = cfg['architecture']
     tcfg = cfg['training']
@@ -285,6 +453,11 @@ MODEL_DISPATCH = {
     'KernelPCA+KMeans': _run_kernel_pca,
     'SC-HMM': _run_spectral_hmm,
     'MixtureVAE': _run_mixture_vae,
+    'DiffusionMap+KMeans': _run_diffusion_map,
+    'AE+GMM': _run_ae_gmm,
+    'AE+HMM': _run_ae_hmm,
+    'VAE+GMM': _run_vae_gmm,
+    'VAE+HMM': _run_vae_hmm,
 }
 
 
@@ -392,6 +565,44 @@ def _persist_model_result(run_id, model_name, results, db_path):
             n_clusters=best['n_clusters'],
             n_epochs=len(best['history']['total']),
             k=best['n_clusters'],
+            db_path=db_path,
+        )
+    elif model_name == 'DiffusionMap+KMeans':
+        # DiffusionMap shares the results_kmeans table with the linear and
+        # kernel variants; the diffusion hyperparameters are already captured
+        # in model_configs.hyperparameters (JSON).
+        DBUtils.save_kmeans_result(
+            run_id,
+            inertia=None,
+            silhouette_score=best['silhouette'],
+            centroids=best['model_km'].cluster_centers_,
+            converged=True,
+            n_iter=best['model_km'].n_iter_,
+            k=best['n_clusters'],
+            db_path=db_path,
+        )
+    elif model_name in ('AE+GMM', 'VAE+GMM'):
+        # Deep-manifold GMMs reuse results_gmm. AE/VAE training diagnostics live
+        # in model_configs.hyperparameters + the embedding.npz cache on disk.
+        DBUtils.save_gmm_result(
+            run_id,
+            log_likelihood=best['log_likelihood'],
+            bic=best['bic'],
+            aic=best['aic'],
+            covariance_type=best['model'].covariance_type,
+            n_components=best['model'].n_components,
+            converged=best['converged'],
+            k=best['model'].n_components,
+            db_path=db_path,
+        )
+    elif model_name in ('AE+HMM', 'VAE+HMM'):
+        DBUtils.save_gaussian_hmm_result(
+            run_id,
+            model=best['model'],
+            bic=best['bic'],
+            aic=best['aic'],
+            log_likelihood=best['log_likelihood'],
+            k=best['model'].n_components,
             db_path=db_path,
         )
     else:

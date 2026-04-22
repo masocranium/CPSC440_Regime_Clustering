@@ -1,0 +1,378 @@
+{
+  "PCA+KMeans": {
+    "run_id": 1,
+    "metric": "silhouette_score",
+    "value": 0.08828878757018699,
+    "direction": "max",
+    "k": null,
+    "n_candidates": 5,
+    "all_candidates": [
+      {
+        "run_id": 1,
+        "value": 0.08828878757018699
+      },
+      {
+        "run_id": 2,
+        "value": 0.06236678395314232
+      },
+      {
+        "run_id": 3,
+        "value": 0.05414040666546792
+      },
+      {
+        "run_id": 4,
+        "value": 0.04925460135979937
+      },
+      {
+        "run_id": 65,
+        "value": 0.05181547538813288
+      }
+    ]
+  },
+  "KernelPCA+KMeans": {
+    "run_id": 13,
+    "metric": "silhouette_score",
+    "value": 0.24875655486316672,
+    "direction": "max",
+    "k": null,
+    "n_candidates": 5,
+    "all_candidates": [
+      {
+        "run_id": 13,
+        "value": 0.24875655486316672
+      },
+      {
+        "run_id": 14,
+        "value": 0.2084653970383459
+      },
+      {
+        "run_id": 15,
+        "value": 0.19973243351709638
+      },
+      {
+        "run_id": 16,
+        "value": 0.19561481240179168
+      },
+      {
+        "run_id": 67,
+        "value": 0.1840892444589784
+      }
+    ]
+  },
+  "LDA+KMeans": {
+    "run_id": 17,
+    "metric": "silhouette_score",
+    "value": 0.7361436526881567,
+    "direction": "max",
+    "k": null,
+    "n_candidates": 5,
+    "all_candidates": [
+      {
+        "run_id": 17,
+        "value": 0.7361436526881567
+      },
+      {
+        "run_id": 18,
+        "value": 0.7361436526881567
+      },
+      {
+        "run_id": 19,
+        "value": 0.7361436526881567
+      },
+      {
+        "run_id": 20,
+        "value": 0.7361436526881567
+      },
+      {
+        "run_id": 68,
+        "value": 0.7361436526881567
+      }
+    ]
+  },
+  "QDA+KMeans": {
+    "run_id": 43,
+    "metric": "silhouette_score",
+    "value": 0.9053871403472119,
+    "direction": "max",
+    "k": null,
+    "n_candidates": 5,
+    "all_candidates": [
+      {
+        "run_id": 41,
+        "value": 0.6865651128812057
+      },
+      {
+        "run_id": 42,
+        "value": 0.8020737575969988
+      },
+      {
+        "run_id": 43,
+        "value": 0.9053871403472119
+      },
+      {
+        "run_id": 44,
+        "value": 0.8731146687231174
+      },
+      {
+        "run_id": 69,
+        "value": 0.8830502382539615
+      }
+    ]
+  },
+  "SC-HMM": {
+    "run_id": 49,
+    "metric": "silhouette_score",
+    "value": 0.6951068899151982,
+    "direction": "max",
+    "k": null,
+    "n_candidates": 25,
+    "all_candidates": [
+      {
+        "run_id": 45,
+        "value": 0.6804691543642671
+      },
+      {
+        "run_id": 46,
+        "value": 0.6733044010090702
+      },
+      {
+        "run_id": 47,
+        "value": 0.6580670514541113
+      },
+      {
+        "run_id": 48,
+        "value": 0.6736907946066351
+      },
+      {
+        "run_id": 49,
+        "value": 0.6951068899151982
+      },
+      {
+        "run_id": 50,
+        "value": 0.5687810351727852
+      },
+      {
+        "run_id": 51,
+        "value": 0.5596103708842565
+      },
+      {
+        "run_id": 52,
+        "value": 0.5415709115973911
+      },
+      {
+        "run_id": 53,
+        "value": 0.5623495604463637
+      },
+      {
+        "run_id": 54,
+        "value": 0.594550847595717
+      },
+      {
+        "run_id": 55,
+        "value": 0.6777582322826994
+      },
+      {
+        "run_id": 56,
+        "value": 0.6788852154930034
+      },
+      {
+        "run_id": 57,
+        "value": 0.6774069608567338
+      },
+      {
+        "run_id": 58,
+        "value": 0.6783603177542931
+      },
+      {
+        "run_id": 59,
+        "value": 0.6790455105822083
+      },
+      {
+        "run_id": 60,
+        "value": 0.6797322262064225
+      },
+      {
+        "run_id": 61,
+        "value": 0.6805471791281413
+      },
+      {
+        "run_id": 62,
+        "value": 0.6790419068718014
+      },
+      {
+        "run_id": 63,
+        "value": 0.6800060005334517
+      },
+      {
+        "run_id": 64,
+        "value": 0.6820084387289264
+      },
+      {
+        "run_id": 70,
+        "value": 0.638688738147529
+      },
+      {
+        "run_id": 71,
+        "value": 0.6375164984601442
+      },
+      {
+        "run_id": 72,
+        "value": 0.6372119322779398
+      },
+      {
+        "run_id": 73,
+        "value": 0.6388386602184389
+      },
+      {
+        "run_id": 74,
+        "value": 0.6403593600818761
+      }
+    ]
+  },
+  "PCA+GMM": {
+    "run_id": 6,
+    "metric": "bic",
+    "value": 82472.40455158698,
+    "direction": "min",
+    "k": null,
+    "n_candidates": 5,
+    "all_candidates": [
+      {
+        "run_id": 5,
+        "value": 82481.74522698822
+      },
+      {
+        "run_id": 6,
+        "value": 82472.40455158698
+      },
+      {
+        "run_id": 7,
+        "value": 82503.21162063241
+      },
+      {
+        "run_id": 8,
+        "value": 82555.543446967
+      },
+      {
+        "run_id": 66,
+        "value": 82617.96191748217
+      }
+    ]
+  },
+  "GaussianHMM": {
+    "run_id": 9,
+    "metric": "bic",
+    "value": 88385.16111387216,
+    "direction": "min",
+    "k": null,
+    "n_candidates": 4,
+    "all_candidates": [
+      {
+        "run_id": 9,
+        "value": 88385.16111387216
+      },
+      {
+        "run_id": 10,
+        "value": 90988.78343721916
+      },
+      {
+        "run_id": 11,
+        "value": 93879.1208204178
+      },
+      {
+        "run_id": 12,
+        "value": 96865.10632479243
+      }
+    ]
+  },
+  "MixtureVAE": {
+    "run_id": 30,
+    "metric": "final_elbo",
+    "value": 53.44978860708383,
+    "direction": "max",
+    "k": null,
+    "n_candidates": 20,
+    "all_candidates": [
+      {
+        "run_id": 21,
+        "value": 50.76592665452223
+      },
+      {
+        "run_id": 22,
+        "value": 51.61638377262996
+      },
+      {
+        "run_id": 23,
+        "value": 51.9844237107497
+      },
+      {
+        "run_id": 24,
+        "value": 51.49681912935697
+      },
+      {
+        "run_id": 25,
+        "value": 52.63173528817984
+      },
+      {
+        "run_id": 26,
+        "value": 51.07042782123272
+      },
+      {
+        "run_id": 27,
+        "value": 52.16462384737455
+      },
+      {
+        "run_id": 28,
+        "value": 51.04858369093675
+      },
+      {
+        "run_id": 29,
+        "value": 51.36173717792217
+      },
+      {
+        "run_id": 30,
+        "value": 53.44978860708383
+      },
+      {
+        "run_id": 31,
+        "value": 51.96127201960637
+      },
+      {
+        "run_id": 32,
+        "value": 52.46630360529973
+      },
+      {
+        "run_id": 33,
+        "value": 49.903106689453125
+      },
+      {
+        "run_id": 34,
+        "value": 51.29416451087365
+      },
+      {
+        "run_id": 35,
+        "value": 51.54791435828576
+      },
+      {
+        "run_id": 36,
+        "value": 51.0909177339994
+      },
+      {
+        "run_id": 37,
+        "value": 50.38855567345252
+      },
+      {
+        "run_id": 38,
+        "value": 49.77807793250451
+      },
+      {
+        "run_id": 39,
+        "value": 50.55414229172926
+      },
+      {
+        "run_id": 40,
+        "value": 52.37168326744666
+      }
+    ]
+  }
+}

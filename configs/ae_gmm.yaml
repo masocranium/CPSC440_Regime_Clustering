@@ -1,0 +1,34 @@
+# Model 9: Autoencoder + Gaussian Mixture Model
+# Deep deterministic manifold + soft static clustering.
+model_name: AE+GMM
+
+preprocessing:
+  pca_variance: 0.95           # encoder input is PCA-reduced feature space
+  winsor_sigma: 5.0
+
+autoencoder:
+  latent_dim: 10               # z ∈ R^latent_dim
+  hidden_dims: [128, 64]       # encoder/decoder MLP widths
+
+training:
+  n_epochs: 200
+  batch_size: 64
+  learning_rate: 0.001
+  weight_decay: 0.0
+  temporal_lambda: 0.0         # λ · ||z_t - z_{t-1}||^2 smoothness reg (0 = off)
+  grad_clip_norm: 5.0
+  optimizer: adam
+  random_state: null
+
+gmm:
+  k_range: [2, 3, 4, 5, 6]
+  covariance_type: [diag, full, tied]
+  n_init: 20
+  tol: 1.0e-5
+  init_params: kmeans
+  max_iter: 1500
+  reg_covar: 1.0e-4
+  random_state: null
+  n_runs: 5
+
+selection: bic

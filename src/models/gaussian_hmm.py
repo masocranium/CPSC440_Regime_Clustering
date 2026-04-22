@@ -28,6 +28,10 @@ def fit_gaussian_hmm(Z, n_states_range=range(2, 6), random_state=42, n_iter=200,
     if isinstance(covariance_type, str):
         covariance_type = [covariance_type]
 
+    # `random_state: null` is a valid config value — fall back to a deterministic
+    # offset so each restart still gets a distinct seed (hmmlearn does not accept None).
+    base_seed = int(random_state) if random_state is not None else 42
+
     results = {}
     for cov_type in covariance_type:
         for n in n_states_range:
@@ -43,7 +47,7 @@ def fit_gaussian_hmm(Z, n_states_range=range(2, 6), random_state=42, n_iter=200,
                         n_components=n,
                         covariance_type=cov_type,
                         n_iter=n_iter,
-                        random_state=random_state + seed,
+                        random_state=base_seed + seed,
                         tol=tolerance,
                         transmat_prior=transmat_prior,
                         startprob_prior=startprob_prior,

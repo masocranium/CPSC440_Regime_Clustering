@@ -33,17 +33,22 @@ evaluation.
 Every model is driven by a YAML file in `configs/`. The model is selected by
 the top-level `model_name` field.
 
-| Config file         | `model_name`                               |
-| ------------------- | ------------------------------------------ |
-| `baseline.yaml`     | `PCA+KMeans`                               |
-| `gmm.yaml`          | `PCA+GMM`                                  |
-| `lda.yaml`          | `LDA+KMeans`                               |
-| `qda.yaml`          | `QDA+KMeans`                               |
-| `hmm.yaml`          | `GaussianHMM`                              |
-| `kernel_pca.yaml`   | `KernelPCA+KMeans`                         |
-| `spectral_hmm.yaml` | `SC-HMM`                                   |
-| `mixture_vae.yaml`  | `MixtureVAE`                               |
-| `umap_hdbscan.yaml` | `UMAP+HDBSCAN` _(bonus, `enabled: false`)_ |
+| Config file          | `model_name`                               |
+| -------------------- | ------------------------------------------ |
+| `baseline.yaml`      | `PCA+KMeans`                               |
+| `gmm.yaml`           | `PCA+GMM`                                  |
+| `lda.yaml`           | `LDA+KMeans`                               |
+| `qda.yaml`           | `QDA+KMeans`                               |
+| `hmm.yaml`           | `GaussianHMM`                              |
+| `kernel_pca.yaml`    | `KernelPCA+KMeans`                         |
+| `spectral_hmm.yaml`  | `SC-HMM`                                   |
+| `mixture_vae.yaml`   | `MixtureVAE`                               |
+| `diffusion_map.yaml` | `DiffusionMap+KMeans`                      |
+| `ae_gmm.yaml`        | `AE+GMM`                                   |
+| `ae_hmm.yaml`        | `AE+HMM`                                   |
+| `vae_gmm.yaml`       | `VAE+GMM`                                  |
+| `vae_hmm.yaml`       | `VAE+HMM`                                  |
+| `umap_hdbscan.yaml`  | `UMAP+HDBSCAN` _(bonus, `enabled: false`)_ |
 
 Every run writes its artifacts under `results/run_<id>/` (the folder layout
 is keyed by `run_id`, not by model). DB bookkeeping — feature set hash,
@@ -200,16 +205,21 @@ model) are simply skipped — their row is absent, and the aggregator renders
 A multi-seed / multi-K sweep populates dozens of runs per model. The
 exemplar is the single "winning" run per model, by the per-family rule:
 
-| Model family       | Winning metric     | Direction |
-| ------------------ | ------------------ | --------- |
-| `PCA+KMeans`       | `silhouette_score` | max       |
-| `KernelPCA+KMeans` | `silhouette_score` | max       |
-| `LDA+KMeans`       | `silhouette_score` | max       |
-| `QDA+KMeans`       | `silhouette_score` | max       |
-| `SC-HMM`           | `silhouette_score` | max       |
-| `PCA+GMM`          | `bic`              | min       |
-| `GaussianHMM`      | `bic`              | min       |
-| `MixtureVAE`       | `final_elbo`       | max       |
+| Model family          | Winning metric     | Direction |
+| --------------------- | ------------------ | --------- |
+| `PCA+KMeans`          | `silhouette_score` | max       |
+| `KernelPCA+KMeans`    | `silhouette_score` | max       |
+| `DiffusionMap+KMeans` | `silhouette_score` | max       |
+| `LDA+KMeans`          | `silhouette_score` | max       |
+| `QDA+KMeans`          | `silhouette_score` | max       |
+| `SC-HMM`              | `silhouette_score` | max       |
+| `PCA+GMM`             | `bic`              | min       |
+| `AE+GMM`              | `bic`              | min       |
+| `VAE+GMM`             | `bic`              | min       |
+| `GaussianHMM`         | `bic`              | min       |
+| `AE+HMM`              | `bic`              | min       |
+| `VAE+HMM`             | `bic`              | min       |
+| `MixtureVAE`          | `final_elbo`       | max       |
 
 ```bash
 # Write results/exemplars.json for all models
@@ -333,13 +343,18 @@ For each model, a runnable Python script lives at
 preprocess → train → persist → evaluate → plot) without the CLI wrapper.
 A `run.sh` alongside it shows the pure-terminal equivalent.
 
-| Model              | Example folder           |
-| ------------------ | ------------------------ |
-| `PCA+KMeans`       | `examples/baseline/`     |
-| `PCA+GMM`          | `examples/gmm/`          |
-| `LDA+KMeans`       | `examples/lda/`          |
-| `QDA+KMeans`       | `examples/qda/`          |
-| `GaussianHMM`      | `examples/hmm/`          |
-| `KernelPCA+KMeans` | `examples/kernel_pca/`   |
-| `SC-HMM`           | `examples/spectral_hmm/` |
-| `MixtureVAE`       | `examples/mixture_vae/`  |
+| Model                 | Example folder            |
+| --------------------- | ------------------------- |
+| `PCA+KMeans`          | `examples/baseline/`      |
+| `PCA+GMM`             | `examples/gmm/`           |
+| `LDA+KMeans`          | `examples/lda/`           |
+| `QDA+KMeans`          | `examples/qda/`           |
+| `GaussianHMM`         | `examples/hmm/`           |
+| `KernelPCA+KMeans`    | `examples/kernel_pca/`    |
+| `SC-HMM`              | `examples/spectral_hmm/`  |
+| `MixtureVAE`          | `examples/mixture_vae/`   |
+| `DiffusionMap+KMeans` | `examples/diffusion_map/` |
+| `AE+GMM`              | `examples/ae_gmm/`        |
+| `AE+HMM`              | `examples/ae_hmm/`        |
+| `VAE+GMM`             | `examples/vae_gmm/`       |
+| `VAE+HMM`             | `examples/vae_hmm/`       |

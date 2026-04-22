@@ -19,5 +19,10 @@ Both paths perform: **Phase 1+2** (train + persist) â†’ **Phase 3** (evaluate) â
 | [kernel_pca/](kernel_pca/) | `KernelPCA+KMeans` | `configs/kernel_pca.yaml` | `results_kmeans` |
 | [spectral_hmm/](spectral_hmm/) | `SC-HMM` | `configs/spectral_hmm.yaml` | `results_spectral_hmm` |
 | [mixture_vae/](mixture_vae/) | `MixtureVAE` | `configs/mixture_vae.yaml` | `results_mixture_vae` |
+| [diffusion_map/](diffusion_map/) | `DiffusionMap+KMeans` | `configs/diffusion_map.yaml` | `results_kmeans` |
+| [ae_gmm/](ae_gmm/) | `AE+GMM` | `configs/ae_gmm.yaml` | `results_gmm` |
+| [ae_hmm/](ae_hmm/) | `AE+HMM` | `configs/ae_hmm.yaml` | `results_gaussian_hmm` |
+| [vae_gmm/](vae_gmm/) | `VAE+GMM` | `configs/vae_gmm.yaml` | `results_gmm` |
+| [vae_hmm/](vae_hmm/) | `VAE+HMM` | `configs/vae_hmm.yaml` | `results_gaussian_hmm` |
 
 See `PIPELINE.md` in the repo root for the full reference.
