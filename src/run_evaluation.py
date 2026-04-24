@@ -22,6 +22,7 @@ from preprocessor import preprocess_data
 from db import DBUtils
 
 from evaluation import manifold_metrics, cluster_metrics, econometric, structural_breaks
+from characterization import compute_all as characterize_all
 
 
 RESULTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'results'))
@@ -133,6 +134,13 @@ def evaluate_run(run_id, db_path=None, results_dir=None):
         metrics.update(m35)
     except Exception as exc:
         print(f"[run_evaluation] Layer 3.5 failed: {exc!r}")
+
+    # Layer 4: Post-hoc regime characterisation in original FRED-MD feature space (§6.5)
+    try:
+        m4 = characterize_all(X_ref_aligned, labels, nber_aligned, top_n=20)
+        metrics.update(m4)
+    except Exception as exc:
+        print(f"[run_evaluation] Layer 4 (characterization) failed: {exc!r}")
 
     DBUtils.save_evaluation_metrics(run_id, metrics, db_path=db_path)
     print(f"[run_evaluation] run_id={run_id} wrote {len(metrics)} metrics")
