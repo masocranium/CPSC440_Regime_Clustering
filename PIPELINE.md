@@ -325,6 +325,12 @@ This step aggregates post-hoc characterization metrics (e.g., original-space sil
 # Markdown table of exemplar runs on stdout (Table 6)
 python -m src.run_characterization
 
+# Top 20 similar features dynamically for each model in Appendix C markdown
+python -m src.run_characterization --appendix-c
+
+# Feature proportion / representation output
+python -m src.run_characterization --group-concentration
+
 # CSV to disk
 python -m src.run_characterization --format csv --output results/characterization.csv
 
