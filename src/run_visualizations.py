@@ -289,6 +289,237 @@ def plot_minmax_heatmap(run_id, db_path=None, results_dir=None):
     plt.tight_layout()
     plt.show()
 
+def plot_contrast_alignment_scatter(run_id, db_path=None, results_dir=None):
+    """
+    Plot contrast-alignment scatter plots: 
+    x-axis = NBER contrast magnitude |Δ^{NBER}_i| per feature, 
+    y-axis = model contrast magnitude |Δ^{model}_i|. 
+    One plot per model. Points near the diagonal indicate the model 
+    agrees with NBER on which features define a regime.
+    """
+    from scipy.stats import spearmanr
+    print(f"Plotting contrast alignment scatter for run {run_id}...")
+    try:
+        Z, labels, probs, dates = load_run_data(run_id, results_dir)
+    except FileNotFoundError:
+        print(f"Data for run {run_id} not found.")
+        return
+        
+    conn = get_db_connection(db_path)
+    model_name_row = conn.execute(
+        "SELECT m.model_name FROM runs r JOIN model_configs m ON r.model_config_id = m.model_config_id WHERE r.run_id = ?",
+        (run_id,)
+    ).fetchone()
+    model_name = model_name_row[0] if model_name_row else 'Unknown Model'
+    conn.close()
+
+    # Load transformed data directly
+    data_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), '..', 'data', 'fred_md', 'current.csv')
+    )
+    df, _ = load_and_transform(filepath=data_path)
+    
+    # Load NBER recessions
+    nber_df = load_nber_recessions(df)
+    
+    # Align dates
+    common_dates = df.index.intersection(dates).intersection(nber_df.index)
+    if common_dates.empty:
+        print("No overlapping dates for contrast alignment.")
+        return
+    
+    df_aligned = df.loc[common_dates]
+    labels_aligned = pd.Series(labels, index=dates).loc[common_dates].values
+    nber_aligned = nber_df.loc[common_dates].values            # <--- Removed `.iloc[:, 0]`
+    
+    if nber_aligned.sum() == 0 or (nber_aligned == 0).sum() == 0:
+        print("Not enough NBER recession vs expansion months for contrast.")
+        return
+        
+    X = df_aligned.values
+    feature_names = df_aligned.columns.tolist()
+    
+    # NBER contrast magnitude
+    nber_contrast = np.abs(X[nber_aligned == 1].mean(axis=0) - X[nber_aligned == 0].mean(axis=0))
+    
+    # Model contrast magnitude
+    base_rate = nber_aligned.mean()
+    recession_mask = np.zeros(len(labels_aligned), dtype=bool)
+    for label_k in np.unique(labels_aligned):
+        mask = labels_aligned == label_k
+        if mask.sum() == 0:
+            continue
+        if nber_aligned[mask].mean() > base_rate:
+            recession_mask |= mask
+            
+    if recession_mask.sum() == 0 or (~recession_mask).sum() == 0:
+        print("Model did not identify explicit recession/expansion regimes. Cannot plot contrast.")
+        return
+        
+    model_contrast = np.abs(X[recession_mask].mean(axis=0) - X[~recession_mask].mean(axis=0))
+    
+    # Calculate Spearman rho
+    rho, _ = spearmanr(model_contrast, nber_contrast)
+    
+    plt.figure(figsize=(8, 8))
+    plt.scatter(nber_contrast, model_contrast, alpha=0.7, c='#1f77b4', s=60, edgecolors='white', linewidth=1)
+    
+    max_val = max(np.max(nber_contrast), np.max(model_contrast)) * 1.05
+    plt.plot([0, max_val], [0, max_val], 'k--', alpha=0.3, label='Diagonal (Perfect Agreement)')
+    
+    # Annotate top 8 most extreme features
+    distances = np.sqrt(nber_contrast**2 + model_contrast**2)
+    top_indices = np.argsort(distances)[-8:]
+    
+    for idx in top_indices:
+        plt.annotate(feature_names[idx], 
+                     (nber_contrast[idx], model_contrast[idx]),
+                     xytext=(5, 5), textcoords='offset points',
+                     fontsize=9, alpha=0.8)
+                     
+    plt.title(f"{model_name} - Contrast Alignment Scatter\n$\\rho$ = {rho:.3f}", fontsize=14, pad=15)
+    plt.xlabel(r"NBER Contrast Magnitude $|\Delta^{NBER}_i|$", fontsize=12)
+    plt.ylabel(r"Model Contrast Magnitude $|\Delta^{model}_i|$", fontsize=12)
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.show()
+
+def plot_model_contrast_alignment_summary(db_path=None, k=None, k_per_model=None, top_n=20):
+    """
+    One point per model:
+      x = mean(|Δ_i^NBER|) over top_n features (ranked by |Δ_i^NBER|)
+      y = mean(|Δ_i^model|) over the same features
+    """
+    from scipy.stats import spearmanr
+
+    if db_path is None:
+        db_path = DB_PATH
+
+    # Resolve exemplar run per model (same behavior as compare)
+    if k_per_model is not None:
+        exemplars = select_exemplars(db_path=db_path, k=k_per_model)
+    elif k is not None:
+        exemplars = select_exemplars(db_path=db_path, k=k)
+    else:
+        exemplars = select_exemplars(db_path=db_path)
+
+    if not exemplars:
+        print("No exemplar runs found for the requested k filter.")
+        return
+
+    # Load transformed data + NBER once
+    data_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), '..', 'data', 'fred_md', 'current.csv')
+    )
+    df, _ = load_and_transform(filepath=data_path)
+    nber = load_nber_recessions(df)
+
+    rows = []
+    conn = get_db_connection(db_path)
+
+    for model_name, info in exemplars.items():
+        run_id = info["run_id"]
+        try:
+            _, labels, _, dates = load_run_data(run_id)
+        except FileNotFoundError:
+            print(f"[skip] {model_name}: missing embedding for run {run_id}")
+            continue
+
+        common_dates = df.index.intersection(dates).intersection(nber.index)
+        if common_dates.empty:
+            print(f"[skip] {model_name}: no overlapping dates")
+            continue
+
+        X = df.loc[common_dates].values
+        labels_aligned = pd.Series(labels, index=dates).loc[common_dates].values
+        nber_aligned = nber.loc[common_dates].values
+
+        if nber_aligned.sum() == 0 or (nber_aligned == 0).sum() == 0:
+            print(f"[skip] {model_name}: NBER has only one class in aligned sample")
+            continue
+
+        nber_contrast = np.abs(
+            X[nber_aligned == 1].mean(axis=0) - X[nber_aligned == 0].mean(axis=0)
+        )
+
+        # Same recession-like regime rule already used in your code
+        base_rate = nber_aligned.mean()
+        recession_mask = np.zeros(len(labels_aligned), dtype=bool)
+        for lab in np.unique(labels_aligned):
+            m = labels_aligned == lab
+            if m.sum() == 0:
+                continue
+            if nber_aligned[m].mean() > base_rate:
+                recession_mask |= m
+
+        if recession_mask.sum() == 0 or (~recession_mask).sum() == 0:
+            print(f"[skip] {model_name}: no recession-like regime detected")
+            continue
+
+        model_contrast = np.abs(
+            X[recession_mask].mean(axis=0) - X[~recession_mask].mean(axis=0)
+        )
+
+        n = min(top_n, len(nber_contrast))
+        top_idx = np.argsort(nber_contrast)[-n:]
+
+        x_mean = float(np.mean(nber_contrast[top_idx]))
+        y_mean = float(np.mean(model_contrast[top_idx]))
+        rho_top, _ = spearmanr(model_contrast[top_idx], nber_contrast[top_idx])
+
+        rows.append({
+            "model": model_name,
+            "run_id": run_id,
+            "x_nber_mean_topn": x_mean,
+            "y_model_mean_topn": y_mean,
+            "rho_topn": float(rho_top) if rho_top is not None else np.nan
+        })
+
+    conn.close()
+
+    if not rows:
+        print("No models produced valid contrast summary points.")
+        return
+
+    out = pd.DataFrame(rows).sort_values("model")
+
+    plt.figure(figsize=(10, 8))
+    sc = plt.scatter(
+        out["x_nber_mean_topn"],
+        out["y_model_mean_topn"],
+        c=out["rho_topn"],
+        cmap="viridis",
+        s=140,
+        edgecolors="white",
+        linewidth=1.0
+    )
+
+    mx = float(max(out["x_nber_mean_topn"].max(), out["y_model_mean_topn"].max()) * 1.05)
+    plt.plot([0, mx], [0, mx], "k--", alpha=0.35, label="Diagonal (perfect match)")
+
+    for _, r in out.iterrows():
+        plt.annotate(
+            r["model"],
+            (r["x_nber_mean_topn"], r["y_model_mean_topn"]),
+            xytext=(6, 6),
+            textcoords="offset points",
+            fontsize=9
+        )
+
+    plt.title(f"Model vs NBER Contrast Alignment (Top {top_n} features)")
+    plt.xlabel(r"Mean NBER contrast magnitude over top features: $mean(|\Delta_i^{NBER}|)$")
+    plt.ylabel(r"Mean model contrast magnitude over same features: $mean(|\Delta_i^{model}|)$")
+    plt.grid(True, alpha=0.25)
+    plt.legend(loc="upper left")
+    cb = plt.colorbar(sc)
+    cb.set_label(f"Spearman $\\rho$ on top {top_n} features")
+    plt.tight_layout()
+    plt.show()
+
+    print("\nContrast summary table:")
+    print(out.to_string(index=False))
+
 
 def plot_model_comparison(db_path=None, k=None, k_per_model=None):
     """Plot a grid comparing all key metrics across models."""
@@ -595,6 +826,8 @@ def plot_sc_hmm_diagnostic_grid(pca_dims=(5, 10, 15, 20),
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="Visualize Regime Clustering Experiments")
     parser.add_argument('--run-id', type=int, help="Plot embedding and timeline for a specific run ID")
+    parser.add_argument('--exemplar', type=str, help="Plot the exemplar run for a specific model")
+    parser.add_argument('--all-exemplars', action='store_true', help="Plot the exemplar run for every model")
     parser.add_argument('--compare', action='store_true', help="Plot evaluation metrics comparison across all models")
     parser.add_argument('--trustworthiness-curves', action='store_true',
                         help="Plot T(k) and C(k) curves across models.")
@@ -607,6 +840,10 @@ if __name__ == '__main__':
                     help="Restrict comparison to exemplar runs at this K.")
     parser.add_argument('--k-per-model', type=str, default=None,
                     help='Per-model K override, e.g. "PCA+GMM=3,GaussianHMM=5"')
+    parser.add_argument('--contrast-summary', action='store_true',
+                        help='One-point-per-model contrast alignment summary plot.')
+    parser.add_argument('--top-n', type=int, default=20,
+                        help='Top N features by |Δ^NBER| used in contrast summary (default: 20).')
 
     args = parser.parse_args()
 
@@ -629,16 +866,37 @@ if __name__ == '__main__':
     if args.sc_hmm_grid:
         plot_sc_hmm_diagnostic_grid(n_regimes=args.sc_hmm_k)
 
-    if args.run_id is not None:
+    def plot_all_for_run(run_id):
         try:
-            plot_embedding(args.run_id)
-            plot_regime_timeline(args.run_id)
-            plot_regime_frequencies(args.run_id)
-            plot_time_series_clustering(args.run_id)
-            plot_minmax_heatmap(args.run_id)
+            plot_embedding(run_id)
+            plot_regime_timeline(run_id)
+            plot_regime_frequencies(run_id)
+            plot_time_series_clustering(run_id)
+            plot_minmax_heatmap(run_id)
+            plot_contrast_alignment_scatter(run_id)
         except Exception as e:
-            print(f"Failed to plot run {args.run_id}: {e}")
+            print(f"Failed to plot run {run_id}: {e}")
+
+    if args.run_id is not None:
+        plot_all_for_run(args.run_id)
+
+    if args.exemplar:
+        exemplars = select_exemplars()
+        if args.exemplar not in exemplars:
+            print(f"No exemplar found for model: {args.exemplar}")
+        else:
+            print(f"Plotting exemplar for {args.exemplar} (run {exemplars[args.exemplar]['run_id']})")
+            plot_all_for_run(exemplars[args.exemplar]['run_id'])
+
+    if args.all_exemplars:
+        exemplars = select_exemplars()
+        for idx, (m_name, info) in enumerate(exemplars.items(), 1):
+            print(f"\n--- {idx}/{len(exemplars)}: Plotting exemplar for {m_name} (run {info['run_id']}) ---")
+            plot_all_for_run(info['run_id'])
+    if args.contrast_summary:
+        plot_model_contrast_alignment_summary(k=args.k, k_per_model=kpm, top_n=args.top_n)
 
     if not any([args.compare, args.trustworthiness_curves,
-                args.sc_hmm_grid, args.run_id is not None]):
+                args.sc_hmm_grid, args.run_id is not None,
+                args.exemplar, args.all_exemplars]):
         parser.print_help()
