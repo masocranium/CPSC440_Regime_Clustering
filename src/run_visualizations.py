@@ -823,25 +823,14 @@ def plot_sc_hmm_diagnostic_grid(pca_dims=(5, 10, 15, 20),
     plt.show()
 
 
-def plot_radar(run_id, db_path=None, results_dir=None):
-    """Polar radar chart of per-regime means for the canonical FRED-MD indicators.
-
-    Reads the cached `radar_data` blob written by characterization.compute_all
-    (one entry per regime, each with mean/std for every indicator in
-    RADAR_INDICATORS). Renders one polygon per regime in z-scored space.
-    """
-    from characterization import RADAR_INDICATORS
-
-    print(f"Plotting radar chart for run {run_id}...")
-
+def _fetch_radar_for_run(run_id, db_path=None):
+    """Return (model_name, radar_dict) or (model_name, None) if missing."""
     conn = get_db_connection(db_path)
-    row = conn.execute(
+    name_row = conn.execute(
         "SELECT m.model_name FROM runs r JOIN model_configs m "
         "ON r.model_config_id = m.model_config_id WHERE r.run_id = ?",
         (run_id,),
     ).fetchone()
-    model_name = row[0] if row else 'Unknown'
-
     radar_row = conn.execute(
         "SELECT metric_extra FROM results_evaluation "
         "WHERE run_id = ? AND metric_layer = 'characterization' "
@@ -850,27 +839,29 @@ def plot_radar(run_id, db_path=None, results_dir=None):
     ).fetchone()
     conn.close()
 
+    model_name = name_row[0] if name_row else 'Unknown'
     if not radar_row or not radar_row[0]:
-        print(f"  no radar_data for run {run_id}; "
-              f"run `python -m src.run_evaluation --run-id {run_id}` first.")
-        return
-
+        return model_name, None
     radar = json.loads(radar_row[0])
-    if not radar:
-        print(f"  empty radar_data for run {run_id}.")
-        return
+    return model_name, (radar if radar else None)
+
+
+def _draw_radar_on_ax(ax, radar, title, label_fontsize=10, legend_fontsize=9,
+                      legend_anchor=(1.25, 1.0), legend_prefix='Regime '):
+    """Render one radar polygon-per-regime onto a polar Axes.
+
+    Returns False if `radar` is missing the canonical indicators (caller
+    should skip / hide the subplot in that case).
+    """
+    from characterization import RADAR_INDICATORS
 
     regimes = sorted(int(k) for k in radar.keys())
     indicators = [c for c in RADAR_INDICATORS if c in radar[str(regimes[0])]]
     if not indicators:
-        print(f"  no canonical indicators present in radar_data for run {run_id}.")
-        return
+        return False
 
-    n = len(indicators)
-    angles = np.linspace(0, 2 * np.pi, n, endpoint=False).tolist()
-    angles += angles[:1]  # close the loop
-
-    fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={'projection': 'polar'})
+    angles = np.linspace(0, 2 * np.pi, len(indicators), endpoint=False).tolist()
+    angles += angles[:1]
     colors = plt.cm.tab10(np.linspace(0, 1, len(regimes)))
 
     all_vals = []
@@ -878,21 +869,104 @@ def plot_radar(run_id, db_path=None, results_dir=None):
         vals = [radar[str(regime)][ind]['mean'] for ind in indicators]
         all_vals.extend(vals)
         vals_closed = vals + vals[:1]
-        ax.plot(angles, vals_closed, color=color, linewidth=2,
-                label=f'Regime {regime}')
+        ax.plot(angles, vals_closed, color=color, linewidth=1.8,
+                label=f'{legend_prefix}{regime}')
         ax.fill(angles, vals_closed, color=color, alpha=0.15)
 
-    # Symmetric radial limits so the zero ring is visible (z-scored data has
-    # both signs); pad 10% beyond the most extreme value.
     lim = max(abs(min(all_vals)), abs(max(all_vals))) * 1.1 or 1.0
     ax.set_ylim(-lim, lim)
     ax.set_xticks(angles[:-1])
-    ax.set_xticklabels(indicators, fontsize=10)
-    ax.axhline(0, color='grey', linewidth=0.8, alpha=0.5)  # actually a circle in polar
+    ax.set_xticklabels(indicators, fontsize=label_fontsize)
+    ax.tick_params(axis='y', labelsize=max(6, label_fontsize - 3))
     ax.grid(True, alpha=0.4)
-    ax.set_title(f'Per-regime canonical indicators ({model_name} — Run {run_id})',
-                 pad=20, fontsize=12)
-    ax.legend(loc='upper right', bbox_to_anchor=(1.25, 1.0), fontsize=9)
+    ax.set_title(title, pad=14, fontsize=label_fontsize + 1)
+    ax.legend(loc='upper right', bbox_to_anchor=legend_anchor,
+              fontsize=legend_fontsize)
+    return True
+
+
+def plot_radar(run_id, db_path=None, results_dir=None):
+    """Polar radar chart of per-regime means for the canonical FRED-MD indicators.
+
+    Reads the cached `radar_data` blob written by characterization.compute_all
+    (one entry per regime, each with mean/std for every indicator in
+    RADAR_INDICATORS). Renders one polygon per regime in z-scored space.
+    """
+    print(f"Plotting radar chart for run {run_id}...")
+    model_name, radar = _fetch_radar_for_run(run_id, db_path=db_path)
+    if radar is None:
+        print(f"  no radar_data for run {run_id}; "
+              f"run `python -m src.run_evaluation --run-id {run_id}` first.")
+        return
+
+    fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={'projection': 'polar'})
+    ok = _draw_radar_on_ax(ax, radar,
+                           title=f'{model_name} — Run {run_id}',
+                           label_fontsize=10, legend_fontsize=9)
+    if not ok:
+        print(f"  no canonical indicators present in radar_data for run {run_id}.")
+        plt.close(fig)
+        return
+
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_radar_grid(run_ids_by_model, db_path=None, ncols=None, figsize_per=3.5):
+    """One radar chart per model, laid out in a single NxM polar-subplot figure.
+
+    Skips models whose radar_data isn't in the DB. The grid auto-sizes to
+    a near-square shape unless `ncols` is given.
+    """
+    items = []
+    for model_name, run_id in run_ids_by_model.items():
+        name, radar = _fetch_radar_for_run(run_id, db_path=db_path)
+        if radar is None:
+            print(f"  skipping {model_name} (run {run_id}): no radar_data")
+            continue
+        # Use model_name from caller (matches exemplars dict ordering).
+        items.append((model_name, run_id, radar))
+
+    if not items:
+        print("plot_radar_grid: no models with radar data.")
+        return
+
+    n = len(items)
+    if ncols is None:
+        ncols = int(np.ceil(np.sqrt(n)))
+    nrows = int(np.ceil(n / ncols))
+    print(f"plot_radar_grid: {n} model(s) on a {nrows}x{ncols} grid.")
+
+    fig, axes = plt.subplots(
+        nrows, ncols,
+        figsize=(figsize_per * ncols, figsize_per * nrows),
+        subplot_kw={'projection': 'polar'},
+        squeeze=False,
+    )
+    axes_flat = axes.ravel()
+
+    # Smaller labels/legend on a grid so they don't collide.
+    label_fs = max(7, 11 - max(0, ncols - 3))
+    legend_fs = max(6, 9 - max(0, ncols - 3))
+
+    for ax, (model_name, run_id, radar) in zip(axes_flat, items):
+        ok = _draw_radar_on_ax(
+            ax, radar,
+            title=f'{model_name} (r{run_id})',
+            label_fontsize=label_fs,
+            legend_fontsize=legend_fs,
+            legend_anchor=(1.35, 1.1),
+            legend_prefix='R',
+        )
+        if not ok:
+            ax.set_visible(False)
+
+    # Hide leftover empty cells in the trailing row.
+    for ax in axes_flat[len(items):]:
+        ax.set_visible(False)
+
+    fig.suptitle('Per-regime canonical indicators (radar) across models',
+                 fontsize=14, y=0.995)
     plt.tight_layout()
     plt.show()
 
@@ -920,6 +994,11 @@ if __name__ == '__main__':
                         help='Plot ONLY the per-regime radar chart (skip the rest '
                              'of the bundle). Combine with --run-id, --exemplar, '
                              'or --all-exemplars; alone, falls back to all exemplars.')
+    parser.add_argument('--radar-grid', action='store_true',
+                        help='Plot per-regime radars for all exemplars on a single '
+                             'figure in an NxM grid. Use --radar-cols N to set columns.')
+    parser.add_argument('--radar-cols', type=int, default=None,
+                        help='With --radar-grid: number of columns (default: square layout).')
     parser.add_argument('--top-n', type=int, default=20,
                         help='Top N features by |Δ^NBER| used in contrast summary (default: 20).')
 
@@ -955,7 +1034,11 @@ if __name__ == '__main__':
         except Exception as e:
             print(f"Failed to plot run {run_id}: {e}")
 
-    if args.radar:
+    if args.radar_grid:
+        exemplars = select_exemplars()
+        run_ids = {m: info['run_id'] for m, info in exemplars.items()}
+        plot_radar_grid(run_ids, ncols=args.radar_cols)
+    elif args.radar:
         # Radar-only path: skip the full bundle entirely.
         if args.run_id is not None:
             plot_radar(args.run_id)
@@ -998,5 +1081,5 @@ if __name__ == '__main__':
     if not any([args.compare, args.trustworthiness_curves,
                 args.sc_hmm_grid, args.run_id is not None,
                 args.exemplar, args.all_exemplars, args.radar,
-                args.contrast_summary]):
+                args.radar_grid, args.contrast_summary]):
         parser.print_help()
