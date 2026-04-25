@@ -5,7 +5,7 @@
     "value": 0.08828878757018699,
     "direction": "max",
     "k": null,
-    "n_candidates": 5,
+    "n_candidates": 6,
     "all_candidates": [
       {
         "run_id": 1,
@@ -26,6 +26,10 @@
       {
         "run_id": 65,
         "value": 0.05181547538813288
+      },
+      {
+        "run_id": 75,
+        "value": 0.08828878757018699
       }
     ]
   },
@@ -35,7 +39,7 @@
     "value": 0.24875655486316672,
     "direction": "max",
     "k": null,
-    "n_candidates": 5,
+    "n_candidates": 6,
     "all_candidates": [
       {
         "run_id": 13,
@@ -56,6 +60,28 @@
       {
         "run_id": 67,
         "value": 0.1840892444589784
+      },
+      {
+        "run_id": 80,
+        "value": 0.24875655486316672
+      }
+    ]
+  },
+  "DiffusionMap+KMeans": {
+    "run_id": 83,
+    "metric": "silhouette_score",
+    "value": 0.9932303429285697,
+    "direction": "max",
+    "k": null,
+    "n_candidates": 2,
+    "all_candidates": [
+      {
+        "run_id": 83,
+        "value": 0.9932303429285697
+      },
+      {
+        "run_id": 97,
+        "value": 0.9932303429285696
       }
     ]
   },
@@ -65,7 +91,7 @@
     "value": 0.7361436526881567,
     "direction": "max",
     "k": null,
-    "n_candidates": 5,
+    "n_candidates": 6,
     "all_candidates": [
       {
         "run_id": 17,
@@ -86,6 +112,10 @@
       {
         "run_id": 68,
         "value": 0.7361436526881567
+      },
+      {
+        "run_id": 77,
+        "value": 0.7361436526881567
       }
     ]
   },
@@ -95,7 +125,7 @@
     "value": 0.9053871403472119,
     "direction": "max",
     "k": null,
-    "n_candidates": 5,
+    "n_candidates": 6,
     "all_candidates": [
       {
         "run_id": 41,
@@ -116,6 +146,10 @@
       {
         "run_id": 69,
         "value": 0.8830502382539615
+      },
+      {
+        "run_id": 78,
+        "value": 0.9053871403472119
       }
     ]
   },
@@ -125,7 +159,7 @@
     "value": 0.6951068899151982,
     "direction": "max",
     "k": null,
-    "n_candidates": 25,
+    "n_candidates": 26,
     "all_candidates": [
       {
         "run_id": 45,
@@ -226,6 +260,10 @@
       {
         "run_id": 74,
         "value": 0.6403593600818761
+      },
+      {
+        "run_id": 81,
+        "value": 0.6804691543642671
       }
     ]
   },
@@ -235,7 +273,7 @@
     "value": 82472.40455158698,
     "direction": "min",
     "k": null,
-    "n_candidates": 5,
+    "n_candidates": 6,
     "all_candidates": [
       {
         "run_id": 5,
@@ -256,6 +294,46 @@
       {
         "run_id": 66,
         "value": 82617.96191748217
+      },
+      {
+        "run_id": 76,
+        "value": 82472.40455158698
+      }
+    ]
+  },
+  "AE+GMM": {
+    "run_id": 95,
+    "metric": "bic",
+    "value": 25434.359013909165,
+    "direction": "min",
+    "k": null,
+    "n_candidates": 2,
+    "all_candidates": [
+      {
+        "run_id": 84,
+        "value": 25668.90922650022
+      },
+      {
+        "run_id": 95,
+        "value": 25434.359013909165
+      }
+    ]
+  },
+  "VAE+GMM": {
+    "run_id": 86,
+    "metric": "bic",
+    "value": 21819.142847678984,
+    "direction": "min",
+    "k": null,
+    "n_candidates": 2,
+    "all_candidates": [
+      {
+        "run_id": 86,
+        "value": 21819.142847678984
+      },
+      {
+        "run_id": 99,
+        "value": 21960.45484583703
       }
     ]
   },
@@ -265,7 +343,7 @@
     "value": 88385.16111387216,
     "direction": "min",
     "k": null,
-    "n_candidates": 4,
+    "n_candidates": 5,
     "all_candidates": [
       {
         "run_id": 9,
@@ -282,6 +360,46 @@
       {
         "run_id": 12,
         "value": 96865.10632479243
+      },
+      {
+        "run_id": 79,
+        "value": 88385.16111387216
+      }
+    ]
+  },
+  "AE+HMM": {
+    "run_id": 88,
+    "metric": "bic",
+    "value": 23998.883031097645,
+    "direction": "min",
+    "k": null,
+    "n_candidates": 2,
+    "all_candidates": [
+      {
+        "run_id": 88,
+        "value": 23998.883031097645
+      },
+      {
+        "run_id": 96,
+        "value": 25071.49391631301
+      }
+    ]
+  },
+  "VAE+HMM": {
+    "run_id": 89,
+    "metric": "bic",
+    "value": 20389.261600030124,
+    "direction": "min",
+    "k": null,
+    "n_candidates": 2,
+    "all_candidates": [
+      {
+        "run_id": 89,
+        "value": 20389.261600030124
+      },
+      {
+        "run_id": 100,
+        "value": 21580.886437058525
       }
     ]
   },
@@ -291,7 +409,7 @@
     "value": 53.44978860708383,
     "direction": "max",
     "k": null,
-    "n_candidates": 20,
+    "n_candidates": 21,
     "all_candidates": [
       {
         "run_id": 21,
@@ -372,6 +490,10 @@
       {
         "run_id": 40,
         "value": 52.37168326744666
+      },
+      {
+        "run_id": 82,
+        "value": 51.07042782123272
       }
     ]
   }
