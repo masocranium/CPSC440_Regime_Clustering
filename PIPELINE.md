@@ -317,7 +317,39 @@ LDA's `*`-flagged metrics are the supervised ceiling (§4.6 footnote).
 
 ---
 
-## 8. Direct DB Queries
+## 8. Regime Characterization (README §6.5)
+
+This step aggregates post-hoc characterization metrics (e.g., original-space silhouette, macro-variable alignment, dominant variable groups, and top-20 discriminating features per model). By default, it reads Layer 4 metrics from `results_evaluation` in the DB.
+
+```bash
+# Markdown table of exemplar runs on stdout (Table 6)
+python -m src.run_characterization
+
+# CSV to disk
+python -m src.run_characterization --format csv --output results/characterization.csv
+
+# Recompute characterization entirely from raw data (skipping DB cache)
+python -m src.run_characterization --recompute
+
+# Recompute for a single run
+python -m src.run_characterization --run-id 75 --recompute
+
+# Run for every run in the DB (not just exemplars)
+python -m src.run_characterization --all-runs
+```
+
+Sample output:
+
+```
+| Model            | Orig-Sil | Align | Dominant group   |
+|------------------|----------|-------|------------------|
+| PCA+GMM          | 0.052    | 0.81  | Output/Income    |
+...
+```
+
+---
+
+## 9. Direct DB Queries
 
 All artifacts are in `results/runs.db`. Convenient queries:
 
@@ -336,7 +368,7 @@ sqlite3 results/runs.db "SELECT metric_name, metric_value \
 
 ---
 
-## 9. Python Examples
+## 10. Python Examples
 
 For each model, a runnable Python script lives at
 `examples/<model>/<model>_example.py` showing the full pipeline (load →
