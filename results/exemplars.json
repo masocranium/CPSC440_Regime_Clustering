@@ -403,6 +403,40 @@
       }
     ]
   },
+  "FA+HMM": {
+    "run_id": 90,
+    "metric": "bic",
+    "value": 17012.02617807226,
+    "direction": "min",
+    "k": null,
+    "n_candidates": 6,
+    "all_candidates": [
+      {
+        "run_id": 90,
+        "value": 17012.02617807226
+      },
+      {
+        "run_id": 91,
+        "value": 17215.04327617897
+      },
+      {
+        "run_id": 92,
+        "value": 17120.705854753425
+      },
+      {
+        "run_id": 93,
+        "value": 17098.592824301733
+      },
+      {
+        "run_id": 94,
+        "value": 17094.803479261696
+      },
+      {
+        "run_id": 98,
+        "value": 18118.152567963618
+      }
+    ]
+  },
   "MixtureVAE": {
     "run_id": 30,
     "metric": "final_elbo",

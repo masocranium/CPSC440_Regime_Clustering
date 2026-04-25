@@ -47,6 +47,7 @@ SELECTION_RULES = {
     'GaussianHMM':         ('results_gaussian_hmm',  'bic',              'min'),
     'AE+HMM':              ('results_gaussian_hmm',  'bic',              'min'),
     'VAE+HMM':             ('results_gaussian_hmm',  'bic',              'min'),
+    'FA+HMM':              ('results_gaussian_hmm',  'bic',              'min'),
     'MixtureVAE':          ('results_mixture_vae',   'final_elbo',       'max'),
 }
 
