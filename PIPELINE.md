@@ -319,7 +319,7 @@ LDA's `*`-flagged metrics are the supervised ceiling (§4.6 footnote).
 
 ## 8. Regime Characterization (README §6.5)
 
-This step aggregates post-hoc characterization metrics (e.g., original-space silhouette, macro-variable alignment, dominant variable groups, and top-20 discriminating features per model). By default, it reads Layer 4 metrics from `results_evaluation` in the DB.
+This step aggregates post-hoc characterization metrics (e.g., original-space silhouette, macro-variable alignment, dominant variable groups, and top-20 discriminating features per model). By default, it reads Layer 4 metrics from `results_evaluation` in the DB. Note you must run training (python -m src.run_all) and build the examplars cache file for the following to execute properly (python -m src.select_exemplar).
 
 ```bash
 # Markdown table of exemplar runs on stdout (Table 6)
