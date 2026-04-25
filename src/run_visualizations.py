@@ -823,6 +823,80 @@ def plot_sc_hmm_diagnostic_grid(pca_dims=(5, 10, 15, 20),
     plt.show()
 
 
+def plot_radar(run_id, db_path=None, results_dir=None):
+    """Polar radar chart of per-regime means for the canonical FRED-MD indicators.
+
+    Reads the cached `radar_data` blob written by characterization.compute_all
+    (one entry per regime, each with mean/std for every indicator in
+    RADAR_INDICATORS). Renders one polygon per regime in z-scored space.
+    """
+    from characterization import RADAR_INDICATORS
+
+    print(f"Plotting radar chart for run {run_id}...")
+
+    conn = get_db_connection(db_path)
+    row = conn.execute(
+        "SELECT m.model_name FROM runs r JOIN model_configs m "
+        "ON r.model_config_id = m.model_config_id WHERE r.run_id = ?",
+        (run_id,),
+    ).fetchone()
+    model_name = row[0] if row else 'Unknown'
+
+    radar_row = conn.execute(
+        "SELECT metric_extra FROM results_evaluation "
+        "WHERE run_id = ? AND metric_layer = 'characterization' "
+        "AND metric_name = 'radar_data'",
+        (run_id,),
+    ).fetchone()
+    conn.close()
+
+    if not radar_row or not radar_row[0]:
+        print(f"  no radar_data for run {run_id}; "
+              f"run `python -m src.run_evaluation --run-id {run_id}` first.")
+        return
+
+    radar = json.loads(radar_row[0])
+    if not radar:
+        print(f"  empty radar_data for run {run_id}.")
+        return
+
+    regimes = sorted(int(k) for k in radar.keys())
+    indicators = [c for c in RADAR_INDICATORS if c in radar[str(regimes[0])]]
+    if not indicators:
+        print(f"  no canonical indicators present in radar_data for run {run_id}.")
+        return
+
+    n = len(indicators)
+    angles = np.linspace(0, 2 * np.pi, n, endpoint=False).tolist()
+    angles += angles[:1]  # close the loop
+
+    fig, ax = plt.subplots(figsize=(8, 8), subplot_kw={'projection': 'polar'})
+    colors = plt.cm.tab10(np.linspace(0, 1, len(regimes)))
+
+    all_vals = []
+    for color, regime in zip(colors, regimes):
+        vals = [radar[str(regime)][ind]['mean'] for ind in indicators]
+        all_vals.extend(vals)
+        vals_closed = vals + vals[:1]
+        ax.plot(angles, vals_closed, color=color, linewidth=2,
+                label=f'Regime {regime}')
+        ax.fill(angles, vals_closed, color=color, alpha=0.15)
+
+    # Symmetric radial limits so the zero ring is visible (z-scored data has
+    # both signs); pad 10% beyond the most extreme value.
+    lim = max(abs(min(all_vals)), abs(max(all_vals))) * 1.1 or 1.0
+    ax.set_ylim(-lim, lim)
+    ax.set_xticks(angles[:-1])
+    ax.set_xticklabels(indicators, fontsize=10)
+    ax.axhline(0, color='grey', linewidth=0.8, alpha=0.5)  # actually a circle in polar
+    ax.grid(True, alpha=0.4)
+    ax.set_title(f'Per-regime canonical indicators ({model_name} — Run {run_id})',
+                 pad=20, fontsize=12)
+    ax.legend(loc='upper right', bbox_to_anchor=(1.25, 1.0), fontsize=9)
+    plt.tight_layout()
+    plt.show()
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="Visualize Regime Clustering Experiments")
     parser.add_argument('--run-id', type=int, help="Plot embedding and timeline for a specific run ID")
@@ -842,6 +916,10 @@ if __name__ == '__main__':
                     help='Per-model K override, e.g. "PCA+GMM=3,GaussianHMM=5"')
     parser.add_argument('--contrast-summary', action='store_true',
                         help='One-point-per-model contrast alignment summary plot.')
+    parser.add_argument('--radar', action='store_true',
+                        help='Plot ONLY the per-regime radar chart (skip the rest '
+                             'of the bundle). Combine with --run-id, --exemplar, '
+                             'or --all-exemplars; alone, falls back to all exemplars.')
     parser.add_argument('--top-n', type=int, default=20,
                         help='Top N features by |Δ^NBER| used in contrast summary (default: 20).')
 
@@ -877,26 +955,48 @@ if __name__ == '__main__':
         except Exception as e:
             print(f"Failed to plot run {run_id}: {e}")
 
-    if args.run_id is not None:
-        plot_all_for_run(args.run_id)
-
-    if args.exemplar:
-        exemplars = select_exemplars()
-        if args.exemplar not in exemplars:
-            print(f"No exemplar found for model: {args.exemplar}")
+    if args.radar:
+        # Radar-only path: skip the full bundle entirely.
+        if args.run_id is not None:
+            plot_radar(args.run_id)
+        elif args.exemplar:
+            exemplars = select_exemplars()
+            if args.exemplar not in exemplars:
+                print(f"No exemplar found for model: {args.exemplar}")
+            else:
+                plot_radar(exemplars[args.exemplar]['run_id'])
         else:
-            print(f"Plotting exemplar for {args.exemplar} (run {exemplars[args.exemplar]['run_id']})")
-            plot_all_for_run(exemplars[args.exemplar]['run_id'])
+            # Default: every exemplar (covers --all-exemplars and the bare flag)
+            exemplars = select_exemplars()
+            for idx, (m_name, info) in enumerate(exemplars.items(), 1):
+                print(f"\n--- {idx}/{len(exemplars)}: {m_name} (run {info['run_id']}) ---")
+                try:
+                    plot_radar(info['run_id'])
+                except Exception as exc:
+                    print(f"  failed: {exc!r}")
+    else:
+        if args.run_id is not None:
+            plot_all_for_run(args.run_id)
 
-    if args.all_exemplars:
-        exemplars = select_exemplars()
-        for idx, (m_name, info) in enumerate(exemplars.items(), 1):
-            print(f"\n--- {idx}/{len(exemplars)}: Plotting exemplar for {m_name} (run {info['run_id']}) ---")
-            plot_all_for_run(info['run_id'])
+        if args.exemplar:
+            exemplars = select_exemplars()
+            if args.exemplar not in exemplars:
+                print(f"No exemplar found for model: {args.exemplar}")
+            else:
+                print(f"Plotting exemplar for {args.exemplar} (run {exemplars[args.exemplar]['run_id']})")
+                plot_all_for_run(exemplars[args.exemplar]['run_id'])
+
+        if args.all_exemplars:
+            exemplars = select_exemplars()
+            for idx, (m_name, info) in enumerate(exemplars.items(), 1):
+                print(f"\n--- {idx}/{len(exemplars)}: Plotting exemplar for {m_name} (run {info['run_id']}) ---")
+                plot_all_for_run(info['run_id'])
+
     if args.contrast_summary:
         plot_model_contrast_alignment_summary(k=args.k, k_per_model=kpm, top_n=args.top_n)
 
     if not any([args.compare, args.trustworthiness_curves,
                 args.sc_hmm_grid, args.run_id is not None,
-                args.exemplar, args.all_exemplars]):
+                args.exemplar, args.all_exemplars, args.radar,
+                args.contrast_summary]):
         parser.print_help()
