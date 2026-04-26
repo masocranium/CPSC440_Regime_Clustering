@@ -289,6 +289,111 @@ def plot_minmax_heatmap(run_id, db_path=None, results_dir=None):
     plt.tight_layout()
     plt.show()
 
+
+def _compute_regime_minmax(df_aligned, labels_aligned, indicators):
+    """Per-regime mean of `indicators`, min-max normalized per feature.
+
+    Returns a DataFrame indexed by regime label (sorted), columns=indicators,
+    values in [0, 1]. Empty DataFrame if `indicators` is empty.
+    """
+    if not indicators:
+        return pd.DataFrame()
+    df = df_aligned[indicators].copy()
+    df['__regime__'] = labels_aligned
+    regime_summary = df.groupby('__regime__')[indicators].mean()
+    denom = (regime_summary.max() - regime_summary.min()).replace(0, 1e-10)
+    return (regime_summary - regime_summary.min()) / denom
+
+
+def plot_minmax_heatmap_grid(run_ids_by_model, db_path=None, results_dir=None,
+                             ncols=None, figsize_per=3.5,
+                             indicators=('RPI', 'UNRATE', 'FEDFUNDS', 'CPIAUCSL', 'S&P 500')):
+    """Side-by-side min-max heatmaps, one per model, in a single figure.
+
+    Same data and normalization as `plot_minmax_heatmap` for each model;
+    only the layout differs. FRED-MD is loaded once and reused.
+    """
+    if results_dir is None:
+        results_dir = RESULTS_DIR
+
+    print("Loading FRED-MD once for all models...")
+    data_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), '..', 'data', 'fred_md', 'current.csv')
+    )
+    df_full, _ = load_and_transform(filepath=data_path)
+    available = [c for c in indicators if c in df_full.columns]
+    if not available:
+        print("plot_minmax_heatmap_grid: none of the requested indicators are in FRED-MD.")
+        return
+
+    items = []
+    for model_name, run_id in run_ids_by_model.items():
+        try:
+            _, labels, _, dates = load_run_data(run_id, results_dir)
+        except FileNotFoundError:
+            print(f"  skipping {model_name} (run {run_id}): no embedding cached")
+            continue
+        common = df_full.index.intersection(dates)
+        if common.empty:
+            print(f"  skipping {model_name} (run {run_id}): no overlapping dates")
+            continue
+        df_aligned = df_full.loc[common]
+        labels_aligned = pd.Series(labels, index=dates).loc[common].values
+        norm = _compute_regime_minmax(df_aligned, labels_aligned, available)
+        if norm.empty:
+            continue
+        items.append((model_name, run_id, norm))
+
+    if not items:
+        print("plot_minmax_heatmap_grid: no models with usable data.")
+        return
+
+    n = len(items)
+    if ncols is None:
+        ncols = int(np.ceil(np.sqrt(n)))
+    nrows = int(np.ceil(n / ncols))
+    print(f"plot_minmax_heatmap_grid: {n} model(s) on a {nrows}x{ncols} grid.")
+
+    fig, axes = plt.subplots(nrows, ncols,
+                             figsize=(figsize_per * ncols, figsize_per * nrows),
+                             squeeze=False)
+    axes_flat = axes.ravel()
+    label_fs = max(7, 11 - max(0, ncols - 3))
+
+    for ax, (model_name, run_id, norm) in zip(axes_flat, items):
+        # norm: rows=regimes, cols=indicators -> transpose so rows=indicators
+        sns.heatmap(
+            norm.T, annot=False, cmap='YlGnBu', linewidths=.4,
+            cbar=False, ax=ax, vmin=0.0, vmax=1.0,
+        )
+        values = norm.T.to_numpy(dtype=float)
+        for i in range(values.shape[0]):
+            for j in range(values.shape[1]):
+                v = values[i, j]
+                color = 'white' if v >= 0.6 else '#222222'
+                ax.text(j + 0.5, i + 0.5, f'{v:.2f}', ha='center', va='center',
+                        color=color, fontsize=label_fs - 2)
+        ax.set_title(f'{model_name} (r{run_id})', fontsize=label_fs + 1)
+        ax.set_xlabel('Regime', fontsize=label_fs)
+        ax.set_ylabel('')
+        ax.tick_params(axis='y', labelrotation=0, labelsize=label_fs - 1)
+        ax.tick_params(axis='x', labelsize=label_fs - 1)
+
+    for ax in axes_flat[len(items):]:
+        ax.set_visible(False)
+
+    fig.suptitle('Min-max normalized regime statistics across models',
+                 fontsize=14, y=0.995)
+    # Single shared colorbar at right
+    sm = plt.cm.ScalarMappable(cmap='YlGnBu',
+                                norm=plt.Normalize(vmin=0.0, vmax=1.0))
+    sm.set_array([])
+    fig.tight_layout(rect=[0, 0, 0.94, 0.97])
+    cbar_ax = fig.add_axes([0.955, 0.15, 0.012, 0.7])
+    fig.colorbar(sm, cax=cbar_ax, label='Normalized Value')
+    plt.show()
+
+
 def plot_contrast_alignment_scatter(run_id, db_path=None, results_dir=None):
     """
     Plot contrast-alignment scatter plots: 
@@ -999,6 +1104,11 @@ if __name__ == '__main__':
                              'figure in an NxM grid. Use --radar-cols N to set columns.')
     parser.add_argument('--radar-cols', type=int, default=None,
                         help='With --radar-grid: number of columns (default: square layout).')
+    parser.add_argument('--minmax-grid', action='store_true',
+                        help='Side-by-side min-max regime-stats heatmaps for every '
+                             'exemplar on a single figure.')
+    parser.add_argument('--minmax-cols', type=int, default=None,
+                        help='With --minmax-grid: number of columns (default: square layout).')
     parser.add_argument('--top-n', type=int, default=20,
                         help='Top N features by |Δ^NBER| used in contrast summary (default: 20).')
 
@@ -1033,6 +1143,11 @@ if __name__ == '__main__':
             plot_contrast_alignment_scatter(run_id)
         except Exception as e:
             print(f"Failed to plot run {run_id}: {e}")
+
+    if args.minmax_grid:
+        exemplars = select_exemplars()
+        run_ids = {m: info['run_id'] for m, info in exemplars.items()}
+        plot_minmax_heatmap_grid(run_ids, ncols=args.minmax_cols)
 
     if args.radar_grid:
         exemplars = select_exemplars()
@@ -1081,5 +1196,5 @@ if __name__ == '__main__':
     if not any([args.compare, args.trustworthiness_curves,
                 args.sc_hmm_grid, args.run_id is not None,
                 args.exemplar, args.all_exemplars, args.radar,
-                args.radar_grid, args.contrast_summary]):
+                args.radar_grid, args.minmax_grid, args.contrast_summary]):
         parser.print_help()
