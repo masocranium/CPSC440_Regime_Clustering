@@ -1,0 +1,23 @@
+# Model 3: LDA + K-Means (Supervised baseline / upper bound)
+model_name: LDA+KMeans
+
+preprocessing:
+  winsor_sigma: 5.0            # no PCA — LDA does its own projection
+
+lda:
+  solver: svd                  # handles collinear features without regularization
+  n_components: null           # null = min(n_classes-1, n_features)
+  mode: binary                 # 'binary' = NBER (k=2); 'multiclass' = 4-class regime labels
+
+kmeans:
+  k_range: [3, 4, 5, 6]         # only used in multiclass mode; binary forces k=2
+  n_init: 30
+  max_iter: 500
+  random_state: null
+  n_runs: 10
+
+temporal_cv:
+  enabled: true
+  split_date: 2000-01-01       # train pre-2000, evaluate 2000-present
+
+selection: silhouette

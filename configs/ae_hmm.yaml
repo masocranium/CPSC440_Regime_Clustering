@@ -1,0 +1,35 @@
+# Model 10: Autoencoder + Gaussian HMM
+# Deep deterministic manifold + temporal (Markov) clustering.
+model_name: AE+HMM
+
+preprocessing:
+  pca_variance: 0.95
+  winsor_sigma: 5.0
+
+autoencoder:
+  latent_dim: 10
+  hidden_dims: [128, 64]
+
+training:
+  n_epochs: 200
+  batch_size: 64
+  learning_rate: 0.001
+  weight_decay: 0.0
+  temporal_lambda: 0.0
+  grad_clip_norm: 5.0
+  optimizer: adam
+  random_state: null
+
+hmm:
+  n_states_range: [2, 3, 4, 5]
+  covariance_type: [diag, full]
+  n_iter: 2000
+  tolerance: 1.0e-6
+  n_restarts: 20
+  random_state: null
+  transmat_diag_prior: 10.0
+  transmat_offdiag_prior: 1.0
+  startprob_prior: 1.0
+  n_runs: 5
+
+selection: bic

@@ -1,0 +1,21 @@
+# Model 4: Gaussian Hidden Markov Model
+model_name: GaussianHMM
+
+preprocessing:
+  pca_variance: 0.80
+  winsor_sigma: 5.0
+
+hmm:
+  n_states_range: [2, 3, 4, 5]
+  covariance_type: [diag, full]  
+  n_iter: 2000                  # Baum-Welch (EM) max iterations
+  tolerance: 1e-6
+  n_restarts: 20                # multiple random starts, keep best log-likelihood
+  random_state: null
+  # Dirichlet priors on transition matrix (pseudo-counts).
+  # prior=1 -> MLE (no regularization). Higher diagonal = stickier regimes.
+  transmat_diag_prior: 10.0
+  transmat_offdiag_prior: 1.0
+  startprob_prior: 1.0
+
+selection: bic

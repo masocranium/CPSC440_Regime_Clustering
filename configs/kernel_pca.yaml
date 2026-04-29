@@ -1,0 +1,25 @@
+# Model 5: Kernel PCA + K-Means
+model_name: KernelPCA+KMeans
+
+preprocessing:
+  winsor_sigma: 5.0            # kernel PCA is applied on the scaled feature space
+
+kernel_pca:
+  kernels: [rbf, poly]               # extendable: [rbf, poly, sigmoid]
+  n_components_list: [5, 10, 15]
+  gamma_strategy: grid                  # 'median' = 1/median-sq-dist; 'grid' = median * gamma_multipliers
+  gamma_multipliers: [0.1, 0.25, 0.5, 1.0, 2.0, 4.0]  # scale median heuristic by these factors. Only used if gamma_strategy=grid.
+  poly_degree: 2                      # only used if poly kernel is included
+  random_state: 42
+
+
+
+kmeans:
+  k_range: [2, 3, 4, 5, 6]
+  n_init: 30
+  max_iter: 1000
+  random_state: null
+  n_runs: 20
+selection: trustworthiness    # was silhouette — select gamma by manifold quality first, THEN select k by silhouette within best gamma
+post_process:
+  min_regime_duration: 3       # merge regimes shorter than 3 months (kills flickering)

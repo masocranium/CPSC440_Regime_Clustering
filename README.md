@@ -4,7 +4,7 @@
 
 ## 1. Project Overview
 
-This project benchmarks **seven** distinct dimensionality reduction and clustering paradigms—ranging from linear statistical models to deep generative manifolds—to determine the optimal geometric representation of the macroeconomic cycle.
+This project benchmarks **twelve** distinct dimensionality reduction and clustering paradigms—ranging from linear statistical models to deep generative manifolds—to determine the optimal geometric representation of the macroeconomic cycle.
 
 Unlike traditional financial studies that optimize for trading profits (Sharpe Ratio), this study optimizes for **Representational Quality** and **Structural Stability**. We utilize the **FRED-MD** dataset (1959–2023, 127 macroeconomic indicators) and validate learned regimes against multiple independent ground truths: NBER recession dates, OECD Composite Leading Indicators, and statistical structural break tests.
 
@@ -63,27 +63,33 @@ To ensure reproducibility, every unique combination of features and transformati
 
 ## 3. The Model Hierarchy
 
-We evaluate seven models representing increasing levels of geometric complexity. All models operate on the same preprocessed FRED-MD feature space.
+We evaluate twelve models representing increasing levels of geometric complexity. All models operate on the same preprocessed FRED-MD feature space.
 
 ### 3.1 Model Comparison Matrix
 
 The models span a **{linear, nonlinear} × {static, temporal, density-based, generative} × {supervised, unsupervised}** design space:
 
-| # | Model | DR Method | Clustering | Type | Supervision | Theoretical Basis |
-|---|-------|-----------|------------|------|-------------|-------------------|
-| 1 | **Baseline** | PCA | K-Means | Linear / Static | Unsupervised | Euclidean distance, variance maximization |
-| 2 | **PCA + GMM** | PCA | Gaussian Mixture | Linear / Soft-Static | Unsupervised | Probabilistic density, BIC model selection |
-| 3 | **LDA + K-Means** | Fisher's LDA | K-Means | Linear / Static | **Supervised** (NBER labels) | Between-class / within-class scatter maximization |
-| 4 | **Gaussian HMM** | PCA | Hidden Markov | Linear / Temporal | Unsupervised | Probabilistic sequencing (Baum-Welch) |
-| 5 | **Kernel PCA + K-Means** | Kernel PCA (RBF) | K-Means | Nonlinear / Static | Unsupervised | RKHS feature maps, kernel trick |
-| 6 | **SC-HMM** | Laplacian Eigenmaps | Spectral Clustering | Nonlinear / Temporal | Unsupervised | Graph Laplacian, Zheng & Li (2021) |
-| 7 | **Mixture VAE** | Nonlinear Encoder | Variational Inference | Deep / Generative | Unsupervised | ELBO, manifold learning |
+| #   | Model                      | DR Method                 | Clustering            | Type                           | Supervision                  | Theoretical Basis                                  |
+| --- | -------------------------- | ------------------------- | --------------------- | ------------------------------ | ---------------------------- | -------------------------------------------------- |
+| 1   | **Baseline**               | PCA                       | K-Means               | Linear / Static                | Unsupervised                 | Euclidean distance, variance maximization          |
+| 2   | **PCA + GMM**              | PCA                       | Gaussian Mixture      | Linear / Soft-Static           | Unsupervised                 | Probabilistic density, BIC model selection         |
+| 3   | **LDA + K-Means**          | Fisher's LDA              | K-Means               | Linear / Static                | **Supervised** (NBER labels) | Between-class / within-class scatter maximization  |
+| 4   | **QDA + K-Means**          | QDA projection            | K-Means               | Linear / Static                | **Supervised** (NBER labels) | Per-class quadratic discriminants, regularized     |
+| 5   | **Gaussian HMM**           | PCA                       | Hidden Markov         | Linear / Temporal              | Unsupervised                 | Probabilistic sequencing (Baum-Welch)              |
+| 6   | **Kernel PCA + K-Means**   | Kernel PCA (RBF / poly)   | K-Means               | Nonlinear / Static (1-step)    | Unsupervised                 | RKHS feature maps, kernel trick                    |
+| 7   | **SC-HMM**                 | Laplacian Eigenmaps       | Spectral Clustering   | Nonlinear / Temporal (1-step)  | Unsupervised                 | Graph Laplacian, Zheng & Li (2021)                 |
+| 8   | **Diffusion Map + K-Means**| Diffusion Map             | K-Means               | Nonlinear / Static (multi-step)| Unsupervised                 | Anisotropic Markov diffusion, Coifman & Lafon 2006 |
+| 9   | **AE + GMM**               | Autoencoder (MLP)         | Gaussian Mixture      | Deep-Deterministic / Soft-Static | Unsupervised               | Nonlinear reconstruction + probabilistic density   |
+| 10  | **AE + HMM**               | Autoencoder (MLP)         | Gaussian HMM          | Deep-Deterministic / Temporal  | Unsupervised                 | Nonlinear reconstruction + Baum-Welch sequencing   |
+| 11  | **VAE + GMM**              | VAE (Gaussian prior)      | Gaussian Mixture      | Deep-Probabilistic / Soft-Static | Unsupervised               | ELBO manifold + probabilistic density              |
+| 12  | **Mixture VAE**            | VAE (mixture prior, VaDE) | Variational Inference | Deep / Generative              | Unsupervised                 | Joint ELBO, manifold learning                      |
+| 13  | **VAE + HMM**              | VAE (Gaussian prior)      | Gaussian HMM          | Deep-Probabilistic / Temporal  | Unsupervised                 | ELBO manifold + Baum-Welch sequencing              |
 
 **Bonus (if time permits):**
 
-| # | Model | DR Method | Clustering | Type |
-|---|-------|-----------|------------|------|
-| 8 | **UMAP + HDBSCAN** | UMAP | HDBSCAN | Nonlinear / Density-based |
+| #   | Model              | DR Method | Clustering | Type                        |
+| --- | ------------------ | --------- | ---------- | --------------------------- |
+| 14  | **UMAP + HDBSCAN** | UMAP      | HDBSCAN    | Nonlinear / Density-based   |
 
 ### 3.2 Model Details
 
@@ -143,7 +149,41 @@ The models span a **{linear, nonlinear} × {static, temporal, density-based, gen
 - **Outputs:** Latent embeddings z_t, regime posterior probabilities, generation/interpolation capability.
 - **Risk mitigation:** Posterior collapse is the main failure mode. Mitigations: β-annealing, skip connections, monitoring KL per component. If VaDE proves unstable, fall back to a standard VAE + GMM on the latent space.
 
-#### Model 8 (Bonus): UMAP + HDBSCAN
+#### Model 8: Diffusion Map + K-Means
+- **Purpose:** Fill the "nonlinear, multi-step graph" cell of the taxonomy. Kernel PCA captures the 1-step RKHS view; SC-HMM captures the 1-step graph Laplacian view; diffusion maps capture the *multi-step* connectivity structure by raising the Markov transition matrix to a power.
+- **Algorithm (Coifman & Lafon 2006):**
+  1. Build an RBF similarity matrix K with a median-heuristic bandwidth ε.
+  2. Apply anisotropy correction K_α = D_K^{-α} K D_K^{-α}; α=1 → Laplace-Beltrami, α=0.5 → Fokker-Planck, α=0 → graph Laplacian.
+  3. Normalize to a random-walk transition matrix P = D_α^{-1} K_α.
+  4. Eigendecompose via the symmetric conjugate P_sym = D_α^{-1/2} K_α D_α^{-1/2}; diffusion coordinates are Ψ_t(x_i) = λ_i^t · ψ_i (trivial eigenvector dropped).
+  5. K-Means on Ψ_t gives regime labels.
+- **Config (`configs/diffusion_map.yaml`):** `n_components_list: [5, 10, 15]`, `alpha: 1.0`, `t: 1`, `epsilon: null` (median heuristic), RBF K-Means over `k_range: [2..6]`. Short-regime filter merges runs shorter than 3 months.
+- **Key advantage:** Diffusion distance is robust to local noise while respecting global manifold geometry — regimes connected through many intermediate states land close even if direct Euclidean distance is large.
+
+#### Model 9: AE + GMM (Deep Deterministic Manifold + Soft Static Clustering)
+- **Purpose:** Decouple the nonlinear feature-learning step from the clustering step. Unlike MixtureVAE (joint training, mixture prior), AE+GMM trains a deterministic autoencoder first, then fits a GMM with BIC-based model selection on the latent μ(x).
+- **Architecture:** MLP encoder (`128 → 64 → latent_dim=10`) + mirrored decoder, MSE reconstruction. Optional `temporal_lambda · ||z_t − z_{t-1}||²` smoothness regularizer.
+- **Clustering:** `sklearn.GaussianMixture` over `(covariance_type ∈ {diag, full, tied}, k ∈ [2..6])` with BIC selection (same fitter as `PCA+GMM` — the only change is the feature space).
+- **Config (`configs/ae_gmm.yaml`):** Training 200 Adam epochs, batch_size 64, latent_dim 10. GMM uses `reg_covar=1e-4` and `init_params=kmeans`.
+
+#### Model 10: AE + HMM (Deep Deterministic Manifold + Temporal Clustering)
+- **Purpose:** The temporal counterpart to AE+GMM — nonlinear manifold learning via AE, followed by a Gaussian HMM on the latent with Dirichlet stickiness priors.
+- **Pipeline:** Identical AE to Model 9 → `hmmlearn.GaussianHMM` (with `transmat_diag_prior=10`) selected by BIC over `(covariance_type, n_states)`.
+- **Outputs:** Latent embedding, posterior state probabilities, transition matrix.
+- **Config (`configs/ae_hmm.yaml`):** Training as Model 9; HMM `n_restarts=20`, `n_iter=2000`, `tolerance=1e-6`.
+
+#### Model 11: VAE + GMM (Deep Probabilistic Manifold + Soft Static Clustering)
+- **Purpose:** Same ablation axis as Models 9/10 but with a variational manifold (standard-Gaussian prior, β-annealed). Provides a clean contrast to MixtureVAE, which fuses manifold learning and clustering into a single ELBO.
+- **Architecture:** MLP encoder outputs `(μ(x), log σ²(x))`; reparameterization `z = μ + σ · ε`; standard-Normal KL term with β-annealing (0 → β_max over `beta_warmup_epochs`).
+- **Clustering:** GMM fitted on the posterior-mean latent μ(x) (not samples — using μ keeps the downstream clustering deterministic).
+- **Config (`configs/vae_gmm.yaml`):** `latent_dim: 10`, `beta_max: 1.0`, `beta_warmup_epochs: 50`. GMM same as AE+GMM.
+
+#### Model 12: VAE + HMM (Deep Probabilistic Manifold + Temporal Clustering)
+- **Purpose:** Temporal counterpart to VAE+GMM. Contrasts MixtureVAE by isolating the VAE manifold from an HMM cluster head rather than co-training.
+- **Pipeline:** Identical VAE to Model 11 → Gaussian HMM on μ(x) with stickiness priors and BIC selection over `(covariance_type, n_states)`.
+- **Config (`configs/vae_hmm.yaml`):** VAE identical to Model 11; HMM identical to Model 10.
+
+#### Model 13 (Bonus): UMAP + HDBSCAN
 - **Purpose:** Density-based clustering that automatically determines the number of regimes and labels outlier months as "noise."
 - **Config:** UMAP with `min_dist=0.0` (clustering-optimized), `n_neighbors=15`, `n_components=10`. Then HDBSCAN with `min_cluster_size=12` (12 months ≈ 1 year minimum regime duration).
 - **Key advantage:** No preset k required. Noise labeling naturally identifies crisis/outlier periods. No published application to macro regime detection — **potential novel contribution**.
@@ -270,17 +310,23 @@ As a model-free validation layer, we detect structural breaks independently and 
 
 Each model receives a score across all three layers:
 
-| Model | T(k) | C(k) | Silhouette | DBI | ARI vs NBER | QPS | Concordance | TP F1 |
-|-------|-------|------|------------|-----|-------------|-----|-------------|-------|
-| PCA + K-Means | — | — | — | — | — | N/A | — | — |
-| PCA + GMM | — | — | — | — | — | — | — | — |
-| LDA + K-Means | — | — | — | — | —* | N/A | — | — |
-| Gaussian HMM | — | — | — | — | — | — | — | — |
-| Kernel PCA + KM | — | — | — | — | — | N/A | — | — |
-| SC-HMM | — | — | — | — | — | N/A | — | — |
-| Mixture VAE | — | — | — | — | — | — | — | — |
+| Model                   | T(k) | C(k) | Silhouette | DBI | ARI vs NBER | QPS | Concordance | TP F1 |
+| ----------------------- | ---- | ---- | ---------- | --- | ----------- | --- | ----------- | ----- |
+| PCA + K-Means           | —    | —    | —          | —   | —           | N/A | —           | —     |
+| PCA + GMM               | —    | —    | —          | —   | —           | —   | —           | —     |
+| LDA + K-Means           | —    | —    | —          | —   | —*          | N/A | —           | —     |
+| QDA + K-Means           | —    | —    | —          | —   | —*          | N/A | —           | —     |
+| Gaussian HMM            | —    | —    | —          | —   | —           | —   | —           | —     |
+| Kernel PCA + KM         | —    | —    | —          | —   | —           | N/A | —           | —     |
+| SC-HMM                  | —    | —    | —          | —   | —           | N/A | —           | —     |
+| Diffusion Map + K-Means | —    | —    | —          | —   | —           | N/A | —           | —     |
+| AE + GMM                | —    | —    | —          | —   | —           | —   | —           | —     |
+| AE + HMM                | —    | —    | —          | —   | —           | —   | —           | —     |
+| VAE + GMM               | —    | —    | —          | —   | —           | —   | —           | —     |
+| VAE + HMM               | —    | —    | —          | —   | —           | —   | —           | —     |
+| Mixture VAE             | —    | —    | —          | —   | —           | —   | —           | —     |
 
-\* LDA's ARI vs NBER is reported as a **supervised ceiling** (uses NBER labels during projection). Fair comparison uses OECD CLI and structural break concordance, plus out-of-sample temporal CV.
+\* LDA and QDA's ARI vs NBER are reported as a **supervised ceiling** (they use NBER labels during projection). Fair comparison uses OECD CLI and structural break concordance, plus out-of-sample temporal CV.
 
 ---
 
@@ -325,10 +371,16 @@ CPSC440_Regime_Clustering/
 │   ├── baseline.yaml
 │   ├── gmm.yaml
 │   ├── lda.yaml
+│   ├── qda.yaml
 │   ├── hmm.yaml
 │   ├── kernel_pca.yaml
 │   ├── spectral_hmm.yaml
 │   ├── mixture_vae.yaml
+│   ├── diffusion_map.yaml
+│   ├── ae_gmm.yaml
+│   ├── ae_hmm.yaml
+│   ├── vae_gmm.yaml
+│   ├── vae_hmm.yaml
 │   └── umap_hdbscan.yaml
 ├── src/
 │   ├── data_loader.py          # FRED-MD download, tcode transforms, normalization
@@ -336,10 +388,18 @@ CPSC440_Regime_Clustering/
 │   │   ├── baseline_pca_kmeans.py
 │   │   ├── pca_gmm.py
 │   │   ├── lda_kmeans.py
+│   │   ├── qda_kmeans.py
 │   │   ├── gaussian_hmm.py
 │   │   ├── kernel_pca_kmeans.py
 │   │   ├── spectral_hmm.py
 │   │   ├── mixture_vae.py
+│   │   ├── diffusion_map_kmeans.py
+│   │   ├── autoencoder.py         # shared AE embedder (AE+GMM / AE+HMM)
+│   │   ├── ae_gmm.py
+│   │   ├── ae_hmm.py
+│   │   ├── vae.py                 # shared VAE embedder (VAE+GMM / VAE+HMM)
+│   │   ├── vae_gmm.py
+│   │   ├── vae_hmm.py
 │   │   └── umap_hdbscan.py
 │   ├── evaluation/
 │   │   ├── manifold_metrics.py  # Trustworthiness, continuity, co-ranking

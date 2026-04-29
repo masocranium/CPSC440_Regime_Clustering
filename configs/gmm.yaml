@@ -1,0 +1,18 @@
+# Model 2: PCA + Gaussian Mixture Model
+model_name: PCA+GMM
+
+preprocessing:
+  pca_variance: 0.80
+  winsor_sigma: 5.0
+
+gmm:
+  k_range: [2, 3, 4, 5, 6]
+  covariance_type: [diag, full, tied]       # full | tied | diag | spherical
+  n_init: 20
+  tol: 1.0e-5
+  init_params: kmeans
+  max_iter: 1500
+  random_state: null
+  reg_covar: 1.0e-4                # regularization added to diagonal of covariances to ensure they are positive definite, see Tikhonov regularization
+
+selection: bic                 # BIC preferred over AIC for macro regime detection
